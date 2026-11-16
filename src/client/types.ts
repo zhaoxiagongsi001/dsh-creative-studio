@@ -549,52 +549,26 @@ export interface HostLogs {
    类型与 `src/reverse/generate.ts` 的请求/响应逐字段对应。
 */
 
-/** 反推选项：与 `src/reverse/rules.ts` 的 `ReverseOptions` 同形。 */
-export interface ReverseOptions {
-  /** 换人档位：`none` / `A1` 只换脸 / `A2` 换脸+身材 / `A3` 全身含姿态（互斥）。 */
-  person?: 'none' | 'A1' | 'A2' | 'A3'
-  /** 服装档位：`B1` 保留原图 / `B2` 跟参考图 / `B3` 自填。 */
-  clothing?: 'B1' | 'B2' | 'B3'
-  /** B3 自填描述（需含款式/颜色/面料/领型/下摆）。 */
-  clothingText?: string
-  /** 姿态档位：仅 `A2`/`A3` 有效。 */
-  pose?: 'C1' | 'C2' | 'C3'
-  /** C3 自填姿态描述。 */
-  poseText?: string
-  /** 重绘强度：`D1` 保守 / `D2` 平衡 / `D3` 激进。 */
-  redraw?: 'D1' | 'D2' | 'D3'
-  /** 锁脸强度：短 / 中 / 强。 */
-  lockStrength?: 'short' | 'medium' | 'strong'
-  /** 年龄定调（默认「成年」）。 */
-  ageText?: string
-  /** 锁定的维度名，如 `['构图','光线']`。 */
-  locks?: string[]
-  /** 勾选的建议卡片。 */
-  cards?: Array<{ name: string; why: string; fragment?: string }>
-  /** 额外要求（自由文本）。 */
-  extra?: string
-  /** NSFW 档位：`L1` / `L2` / `L3`；空串表示不处理。 */
-  nsfw?: '' | 'L1' | 'L2' | 'L3'
-  /** 目标方言：`gpt` / `gemini` / `qwen`。 */
-  dialect?: 'gpt' | 'gemini' | 'qwen'
-  /**
-   * 本次反推带了服饰参考图 / 姿态参考图。
-   *
-   * **只由宿主按实际收到的图片置位**，客户端传了也会被覆盖 —— 它们是「提示词要不要写成
-   * 看图写文字」的开关，由客户端声明就能骗出「让模型看一张不存在的图」的提示词。
-   */
-  clothingRef?: boolean
-  poseRef?: boolean
-}
+import type { ReverseOptions } from '../reverse/spec.ts'
 
-/** 一次反推的图片：原图必填，两张角色图可选。 */
+/**
+ * 反推选项。
+ *
+ * **定义已经搬到 `src/reverse/spec.ts`**（档位单一事实源，2026-11-16 重构）：
+ * 客户端与宿主曾经各写一份同形接口，改一个档位要改两处、且没有任何断言能拦住漂移。
+ * 这里只转发，避免两处类型各说各话。
+ */
+export type { ReverseOptions }
+
+/**
+ * 一次反推的图片：**只有原图**。
+ *
+ * 2026-11-16 起反推只吃一张图（老板拍板）：换脸 / 换衣 / 换姿势都在生图阶段贴参考图。
+ * 原来的 `clothing` / `pose` 附加图字段已删除 —— 不留两套路径（需求 §9）。
+ */
 export interface ReverseImages {
   /** 原图（被反推的素材）。 */
   source: string
-  /** 服饰参考图：只在服装档 = `B2` 时生效。 */
-  clothing?: string
-  /** 姿态参考图：只在「姿态跟参考图」时（`A3` / `A2`+`C2`）生效。 */
-  pose?: string
 }
 
 /** 反推技能状态（面板角标 + health）。 */
@@ -640,6 +614,33 @@ export interface ReverseResult {
   cardsSource?: 'model' | 'inferred' | 'none'
   /** 输出协议的降级说明（解析时发现模型没守格式才会出现）。 */
   warnings?: string[]
+  /**
+   * 任务模式：复刻 / 替换。
+   *
+   * 界面据此显示「本次是替换，被替换维度只写归属句」，也用来判断要不要提示贴参考图。
+   */
+  mode?: 'copy' | 'replace' | 'create'
+  /**
+   * 参考图分工（编号 → 角色），与提示词开头的分工表同源。
+   *
+   * 生图面板拿它给参考图槽打标签（`1 面部` / `2 服装` / `3 姿态`），
+   * 于是「提示词说参考图 2、槽里却是第 1 张」这种错位从结构上不可能发生。
+   */
+  referencePlan?: Array<{
+    index: number
+    role: 'face' | 'clothing' | 'pose'
+    /** 槽位标签：`面部` / `人物` / `服装` / `姿态`。 */
+    label: string
+    /** 这张图要不要能看清全身（A2 / A3 需要）。 */
+    needFullBody: boolean
+    dimensions: string[]
+  }>
+  /** 槽位标签（`1 面部` 这种），顺序即剥图顺序。 */
+  referenceLabels?: string[]
+  /** 参数区底部小字：「生图需贴 2 张参考图：1 面部 · 2 服装」。 */
+  referenceHint?: string
+  /** 提示词开头的分工表原文。 */
+  referenceTable?: string[]
   /** 失败码：`timeout` / `upstream-error` / `llm-unavailable` / `bad-image` … */
   code?: string
   /** 失败的人话原因。 */

@@ -124,11 +124,12 @@ check('docs/person-replace-spec.md 存在', existsSync(path.join(root, 'docs/per
     atRoute > 0 && atSave > 0 && atRoute < atSave,
     `routeOf@${atRoute} saveImages@${atSave}`,
   )
-  const atSystem = src.indexOf('system = await buildSystem(options)')
+  // 2026-11-16 重构后拼 system 的入口是 composeSystem（带 Δ 与分层），断言跟着改。
+  const atSystem = src.indexOf('bundle = await composeSystem(options)')
   check(
     '副作用顺序：拼 system 也早于写附件',
     atSystem > 0 && atSystem < atSave,
-    `buildSystem@${atSystem} saveImages@${atSave}`,
+    `composeSystem@${atSystem} saveImages@${atSave}`,
   )
 }
 

@@ -360,6 +360,22 @@ const normalReverse = await hit('POST', '/dsh-creative/reverse', {
 check('正常反推走通（新监听的 close 没有误伤）', normalReverse.status === 200 && normalReverse.body?.ok === true, JSON.stringify(normalReverse.body)?.slice(0, 120))
 check('正常反推返回六段正文', typeof normalReverse.body?.text === 'string' && normalReverse.body.text.includes('任务目标'), String(normalReverse.body?.text)?.slice(0, 40))
 check('正常反推解析出图片类型', normalReverse.body?.type === '人像 · 写真', String(normalReverse.body?.type))
+// 2026-11-16 重构：响应里带上参考图分工（界面小字与生图槽标签都靠它，批二接界面）。
+check(
+  '反推响应带参考图分工（referencePlan / 标签 / 提示文案）',
+  Array.isArray(normalReverse.body?.referencePlan)
+  && Array.isArray(normalReverse.body?.referenceLabels)
+  && typeof normalReverse.body?.referenceHint === 'string',
+  JSON.stringify(normalReverse.body?.referenceLabels),
+)
+// 旧客户端形状（`{ image }`）仍然可用：宿主只取这一张图，多带的字段静默忽略。
+const legacyReverse = await hit('POST', '/dsh-creative/reverse', {
+  body: {
+    image: `data:image/png;base64,${Buffer.from('smoke').toString('base64')}`,
+    images: { clothing: 'data:image/png;base64,bm90LWEtaW1hZ2U=' },
+  },
+})
+check('旧客户端多带附加图：忽略不报错', legacyReverse.status === 200 && legacyReverse.body?.ok === true, JSON.stringify(legacyReverse.body)?.slice(0, 120))
 
 services.llm = undefined
 services.attachments = undefined

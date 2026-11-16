@@ -21,7 +21,9 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { pluginRoot } from '../plugin-root.ts'
 import { badRequestBody, forbiddenBody, isLoopbackRequest, methodBody, readJsonBody, writeJson } from '../http.ts'
 import { hostLog } from '../log-store.ts'
-import { buildSystem, poseFollowsReference, type ReverseOptions } from './rules.ts'
+import { composeSystem, diagnose, SYSTEM_CHAR_LIMIT } from './compose.ts'
+import type { ReverseOptions } from './spec.ts'
+import { referenceHintText, referenceLabels, referencePlanText } from './delta.ts'
 import { parseReverseOutput } from './protocol.ts'
 import { inferType, matchCards, type MatchableCard } from './infer.ts'
 
@@ -237,11 +239,15 @@ export async function handleCards(req: IncomingMessage, res: ServerResponse): Pr
 }
 
 /**
- * POST /dsh-creative/reverse —— 反推主流程：**一到三张图** + 一组勾选项 → 六段提示词。
+ * POST /dsh-creative/reverse —— 反推主流程：**只吃一张图**（原图）+ 一组勾选项
+ * → 六段提示词。
  *
- * 多图是老板 2026-11-16 定的口径：第一张＝原图；可选再给「服饰参考图」「姿态参考图」，
- * 反推模型当场把它们各自的**角色信息写成文字**（生图阶段不再为这两项贴图）。
- * 请求体兼容旧形状 `{ image }`，新形状是 `{ images: { source, clothing?, pose? } }`。
+ * 2026-11-16 起反推只收原图（老板拍板）：换脸 / 换衣 / 换姿势一律在**生图阶段**贴
+ * 参考图，反推侧只负责把替换维度写成归属句（「取自参考图 N（角色图）」），
+ * 并在提示词开头给出参考图分工表。理由是图像条件强于文字描述，尤其姿态。
+ *
+ * 兼容：旧客户端仍可能带 `images.clothing` / `images.pose`（或 `image` 单图旧形状）——
+ * **宿主一律忽略附加图、不报错**，只保留一个版本（需求 §10）。
  *
  * 为什么必须在宿主侧：客户端拿不到 `ctx.llm`（客户端运行时没有 llm 远程命名空间），
  * 而多模态调用要先把图片落成附件引用（ImageBlock 只接受 ImageAttachmentRef，
@@ -267,11 +273,11 @@ export async function handleReverse(ctx: ReverseContext | readonly ReverseContex
   }
 
   /**
-   * 图片解析：原图必填，服饰 / 姿态参考图可选。
+   * 图片解析：**只取原图**。
    *
-   * 兼容两种形状：
-   *   · 新：`{ images: { source, clothing?, pose? } }`
-   *   · 旧：`{ image }`（自检脚本与旧客户端仍在用）
+   * 兼容两种形状：新 `{ images: { source } }`、旧 `{ image }`（自检脚本与旧客户端）。
+   * 旧客户端多带的 `clothing` / `pose` 字段直接忽略 —— 不报错，但也不进多模态输入
+   * （否则模型会把附加图里的人物与场景揉进主体描述，正是 2026-11-16 删掉它们的原因）。
    */
   const rawImages = (typeof payload.images === 'object' && payload.images !== null ? payload.images : {}) as Record<string, unknown>
   const image = decodeDataUrl(rawImages.source ?? payload.image)
@@ -281,26 +287,6 @@ export async function handleReverse(ctx: ReverseContext | readonly ReverseContex
   }
 
   const options: ReverseOptions = (payload.options ?? {}) as ReverseOptions
-  /**
-   * 附加图是否生效，由**档位 + 实际收到的图**共同决定：
-   *   · 服饰图只在 B2 下有意义；姿态图只在「姿态跟参考图」时（A3 / A2+C2）有意义。
-   *   · 选了别的档位却递了图 → 直接忽略，不让它混进多模态输入把模型带偏（模型会忍不住
-   *     把附加图里的人物和场景写进主体描述）。
-   */
-  const clothingImage = (options.clothing ?? 'B1') === 'B2' ? decodeDataUrl(rawImages.clothing) : undefined
-  const poseImage = poseFollowsReference(options) ? decodeDataUrl(rawImages.pose) : undefined
-  if ((options.clothing ?? 'B1') === 'B2' && rawImages.clothing !== undefined && clothingImage === undefined) {
-    writeJson(res, 400, { ok: false, code: 'bad-image', message: '服饰参考图不是合法的 data:image/...;base64 图片' })
-    return
-  }
-  if (poseFollowsReference(options) && rawImages.pose !== undefined && poseImage === undefined) {
-    writeJson(res, 400, { ok: false, code: 'bad-image', message: '姿态参考图不是合法的 data:image/...;base64 图片' })
-    return
-  }
-  // 角色标记只由宿主按实际图片置位 —— 浏览器不能自己声明「我给了服饰图」（否则
-  // 提示词会写「看图写文字」而模型手里其实没有那张图）。
-  options.clothingRef = clothingImage !== undefined
-  options.poseRef = poseImage !== undefined
 
   const llm = serviceOf(contexts, 'llm')
   const attachments = serviceOf(contexts, 'attachments')
@@ -332,21 +318,29 @@ export async function handleReverse(ctx: ReverseContext | readonly ReverseContex
     return
   }
 
-  let system: string
+  let bundle: Awaited<ReturnType<typeof composeSystem>>
   try {
-    system = await buildSystem(options)
+    bundle = await composeSystem(options)
   } catch (error) {
     writeJson(res, 200, { ok: false, code: 'system-failed', message: messageOf(error) })
     return
   }
+  const system = bundle.text
+  // 预算与总长只写日志，不阻断反推：口径本身合法时哪怕胖一点也比不出结果强。
+  const diagnostics = diagnose(bundle)
+  if (diagnostics.violations.length > 0 || diagnostics.totalOverLimit) {
+    hostLog(
+      'warn',
+      `反推 system 超出预算：${diagnostics.violations.map((item) => `${item.id} ${item.chars}/${item.budget}`).join('、') || '未超'}`,
+      `总计 ${diagnostics.total}${diagnostics.totalOverLimit ? `（上限 ${SYSTEM_CHAR_LIMIT}）` : ''}`,
+    )
+  }
 
   // 前置条件全绿，这里才开始产生副作用（写不可变附件对象）。
-  // 顺序固定为「原图 → 服饰参考图 → 姿态参考图」，与下面 messages 里的角色标注一一对应。
+  // 反推只吃一张图：附件里永远只有一个「原图」。
   const toSave: Array<{ data: Buffer; mediaType: string; name: string }> = [
     { data: image.bytes, mediaType: image.mediaType, name: 'reverse-source' },
   ]
-  if (clothingImage !== undefined) toSave.push({ data: clothingImage.bytes, mediaType: clothingImage.mediaType, name: 'reverse-clothing-ref' })
-  if (poseImage !== undefined) toSave.push({ data: poseImage.bytes, mediaType: poseImage.mediaType, name: 'reverse-pose-ref' })
 
   let refs: any[]
   try {
@@ -392,30 +386,16 @@ export async function handleReverse(ctx: ReverseContext | readonly ReverseContex
   req.on('aborted', onClientGone)
 
   /**
-   * 多模态消息：每张图前面跟一句「这是哪张、只能取什么」。
+   * 多模态消息：反推只吃一张图，所以这里永远只有「原图 + 一句角色说明」。
    *
-   * 为什么必须逐图标注：模型看到 2–3 张图时会把附加图里的人物/场景/光影一起揉进
-   * 主体描述（实测常见）。文字标注 + rules 里的【多图分工】是双保险。
+   * 换脸 / 换衣 / 换姿势的图在**生图阶段**才贴，反推模型看不到它们 —— 这正是
+   * L1 任务契约要告诉模型的事：「正文只写归属句，不要凭空描述那些图里的内容」。
    */
   const content: any[] = [
-    { type: 'text' as const, text: '第一张：原图（被反推的素材，构图/机位/光效/场景以它为准）。' },
+    { type: 'text' as const, text: '这是原图（被反推的素材，构图/机位/光效/场景以它为准）。' },
     { type: 'image' as const, attachment: refs[0] },
+    { type: 'text' as const, text: '请按上面要求的 0-6 六段结构，反推这张原图的提示词。' },
   ]
-  let imageIndex = 1
-  if (clothingImage !== undefined) {
-    content.push(
-      { type: 'text' as const, text: '第二张：服饰参考图——只取衣物（款式/颜色/面料/领型/袖型/下摆/图案），不要写图里的人物、场景与光影。' },
-      { type: 'image' as const, attachment: refs[imageIndex] },
-    )
-    imageIndex += 1
-  }
-  if (poseImage !== undefined) {
-    content.push(
-      { type: 'text' as const, text: `${clothingImage !== undefined ? '第三张' : '第二张'}：姿态参考图——只取姿态（身体重心/躯干朝向/四肢角度/手部动作/视线），不要写图里的人物、场景与光影。` },
-      { type: 'image' as const, attachment: refs[imageIndex] },
-    )
-  }
-  content.push({ type: 'text' as const, text: '请按上面要求的 0-6 六段结构，反推**第一张（原图）**的提示词。' })
 
   const messages = [{ role: 'user' as const, content }]
 
@@ -547,5 +527,17 @@ export async function handleReverse(ctx: ReverseContext | readonly ReverseContex
     model: route.model,
     routeSource: route.source,
     elapsedMs: Date.now() - startedAt,
+    /**
+     * 参考图分工（本次 Δ 的派生结果）。
+     *
+     * 界面用它显示「生图需贴 2 张参考图：1 面部 · 2 服装」，生图面板用它给参考图槽
+     * 打角色标签 —— 与提示词开头的分工表同源，不会出现「提示词说参考图 2、槽里是第 1 张」。
+     */
+    mode: bundle.delta.mode,
+    referencePlan: bundle.delta.referencePlan,
+    referenceLabels: referenceLabels(bundle.delta),
+    referenceHint: referenceHintText(bundle.delta),
+    /** 提示词开头的分工表原文（排查「提示词里到底写了什么」时直接用）。 */
+    referenceTable: referencePlanText(bundle.delta),
   })
 }

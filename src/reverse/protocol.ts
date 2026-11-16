@@ -130,7 +130,8 @@ export function parseReverseOutput(raw: string): ParsedReverse {
  * 所以这里只保留三件事（元信息两行、六个标题、GPT 2.6 的句式要求）。
  */
 export function protocolInstruction(dialect: string = 'gpt'): string {
-  // 第 4 条只对 GPT 档成立：Gemini / Qwen 各有自己的句式与长度规则（见方言段）。
+  // 第 4 条随方言变：目标模型不同，写法约束就不同（GPT 忌数值 / Gemini 忌长 / Qwen 要分条）。
+  // 2026-11-16 修：这条以前算出来了却没拼进数组，于是三档方言的「目标模型」行恒为 GPT。
   const targetLine = dialect === 'gemini'
     ? '4. 目标模型是 Gemini（nano-banana）：短句 + 强指令，一句一个约束，300–800 字。'
     : dialect === 'qwen'
@@ -161,7 +162,6 @@ export function protocolInstruction(dialect: string = 'gpt'): string {
     '1. 前两行之后必须空一行再开始 `# 0`；标题保留英文括注。',
     '2. 正文里不要再出现「类型：」「卡片：」这两行，也不要写任何前言、结语或自我说明。',
     '3. 整段正文用**自然语言长句**写，不要把句子拆成短语标签，不要用表格、箭头、项目符号串。',
-    '4. 目标模型是 GPT Image 2.6（`gpt-image-2.6-flare`）：它擅长「可数项」（姿势、道具、光效、纹样、材质），',
-    '   不擅长精确数值——所以写「三色：米白/暖灰/近黑」，不要写十六进制色值；写「大面积留白」，不要写百分比。',
+    targetLine,
   ].join('\n')
 }

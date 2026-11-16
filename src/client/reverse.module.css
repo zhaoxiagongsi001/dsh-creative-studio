@@ -822,82 +822,14 @@
   color: var(--dsw-alias-state-error-primary);
 }
 
-/* ---------------- 附加参考图槽（B2 服饰图 / 姿态图，老板 2026-11-16） ----------------
-   只有对应档位才出现；传了就把 chip 换成缩略图 + 「反推时写成文字」标记。 */
-.refAdd {
-  display: inline-flex;
-  align-items: center;
-  height: 22px;
-  padding: 0 9px;
-  border-radius: 999px;
-  border: 1px dashed var(--dsw-alias-border-l3);
-  color: var(--dsw-alias-label-secondary);
+/*
+ * 替换模式下参数区底部那行小字：「生图需贴 2 张参考图：1 面部 · 2 服装」。
+ * 由 Δ 的 referencePlan 生成（需求 FR-6.1），说的是「接下来你要做什么」，不是可选说明。
+ */
+.refHint {
   font-size: 11px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.refAdd:hover {
-  border-color: var(--dsw-static-deepseek-300);
-  color: var(--dsw-static-deepseek-700-delete);
-}
-
-.refChip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 24px;
-  padding: 2px 4px 2px 3px;
-  border-radius: 999px;
-  border: 1px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-alias-bg-l2);
-  max-width: 220px;
-}
-
-.refChip img {
-  display: block;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  object-fit: cover;
-  flex: none;
-}
-
-.refChip em {
-  font-style: normal;
-  font-size: 10.5px;
   color: var(--dsw-alias-label-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  padding: 2px 0 0 2px;
+  letter-spacing: 0.2px;
 }
 
-.refChip button {
-  flex: none;
-  width: 16px;
-  height: 16px;
-  padding: 0;
-  border: none;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 12px;
-  line-height: 16px;
-  cursor: pointer;
-}
-
-.refChip button:hover {
-  background: var(--dsw-alias-interactive-bg-hover);
-  color: var(--dsw-alias-state-error-primary);
-}
-
-.refTip {
-  font-size: 10.5px;
-  color: var(--dsw-alias-label-tertiary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* 三字标签（服饰图 / 姿态图）：默认 .cl 只有 34px，三字会折行。 */
-.optRow .clWide { width: auto; white-space: nowrap; }

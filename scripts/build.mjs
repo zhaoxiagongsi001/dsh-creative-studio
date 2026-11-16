@@ -588,6 +588,18 @@ function emitHostBundle(entryId) {
     // 计费口径判定（2026-11-15）：错误卡片写「本次未计费」还是「以账单为准」，
     // 由 persist-check 钉死哪几类宿主 code 属于「可能已计费」。
     'billingOfCode',
+    // 反推重构（2026-11-16，v0.3.0）：分层拼装 / 变更表 Δ / 档位单一事实源 / 技能裁剪。
+    // rules-check 要离线断言「分层顺序与预算、分工表编号与 Δ 一致、每档都有 fragment 与
+    // note、技能裁章节只按标题匹配」，golden-check 要用 composeSystem 与 Δ 出快照，
+    // 所以这些纯函数必须出到产物里。
+    'composeSystem', 'diagnose', 'SYSTEM_CHAR_LIMIT', 'renderL2',
+    'buildDelta', 'buildDeltaCached', 'referencePlanText', 'referenceLabels', 'referenceHintText', 'dimensionOf',
+    'SPEC_GROUPS', 'SPEC_OPTIONS', 'LOCK_DIMENSIONS', 'optionsOf', 'specOption',
+    'PERSON_IDS', 'CLOTHING_IDS', 'POSE_IDS', 'REDRAW_IDS', 'LOCK_STRENGTH_IDS', 'NSFW_IDS', 'DIALECT_IDS',
+    'poseFollowsReference', 'poseSelectable', 'clothingIssue', 'requirementMet', 'optionSelectable',
+    'LAYER_BUDGETS', 'LAYER_ORDER', 'LAYER_TITLES', 'budgetViolations', 'referenceTableMatches', 'SKILL_PREAMBLE',
+    'SKILL_OVERRIDE_RULES', 'overridesFor', 'ALWAYS_OVERRIDDEN',
+    'loadSkillForPrompt', 'dropSection', 'stripFrontmatter', 'DEFAULT_DROP_SECTIONS',
   ]
   const present = publicNames.filter(name => exported.has(name))
 

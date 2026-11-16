@@ -35,6 +35,8 @@ import {
 } from '../reverse/persist.ts'
 import type { ActiveModelResult, Backend, ReverseCard, ReverseCardGroup, ReverseOptions, ReverseSkillStatus } from './types.ts'
 import { PARAM_NOTE_GROUPS, activeNotes, type ParamNoteGroupId } from '../shared/param-notes.ts'
+import { clothingIssue, poseSelectable, optionsOf } from '../reverse/spec.ts'
+import { buildDelta, referenceHintText } from '../reverse/delta.ts'
 
 /** 后端单例（整个面板共用一份，避免每次渲染重建）。 */
 const backend: Backend = createHttpBackend()
@@ -45,93 +47,22 @@ const MAX_EDGE = 1536
 const JPEG_QUALITY = 0.85
 
 /**
- * 六个锁定维度与默认勾选清单已移到 `src/reverse/persist.ts`。
+ * 档位表全部来自 `src/reverse/spec.ts`（单一事实源，2026-11-16 重构）。
  *
- * 为什么搬走：持久化层也要用同一份清单去收敛「手改过的 locks 数组」，
- * 两处各写一份迟早漂移（表现为「存档里的维度名不在界面上，勾不出也取消不了」）。
- * 这里保留 re-export，原来的引用方不用改。
+ * 以前这一块是「七处手抄」里的一处：`PERSON_MODES` / `CLOTHING_MODES` / `POSE_MODES` /
+ * `REDRAW_MODES` / `LOCK_STRENGTHS` / `NSFW_TIERS` / `DIALECTS` 各自写一遍 label 与 hint，
+ * 与 `rules.ts` 的正文、`param-notes.ts` 的说明、`persist.ts` 的枚举、自检断言全靠人工
+ * 对齐 —— 改一处必漏一处。现在界面只是 spec 的一个视图，按钮文字与悬停说明都从它来。
  */
-
-/** 三种输出方言。 */
-const DIALECTS = [
-  { id: 'gpt', label: 'GPT Image' },
-  { id: 'gemini', label: 'Gemini' },
-  { id: 'qwen', label: 'Qwen Image' },
-] as const
-
-/** NSFW 档位。 */
-const NSFW_TIERS = [
-  { id: '', label: '不处理' },
-  { id: 'L1', label: 'L1 轻度' },
-  { id: 'L2', label: 'L2 露骨' },
-  { id: 'L3', label: 'L3 极端' },
-] as const
-
-/** 换人档位（四选一，互斥）。文案与档位来自 `person-replace-spec.md` §2。 */
-const PERSON_MODES = [
-  { id: 'none' as const, label: '不换人', hint: '不做身份替换，人物按原图描述' },
-  { id: 'A1' as const, label: 'A1 只换脸', hint: '面部取自参考图 1，发型服装姿态照原图（推荐默认）' },
-  { id: 'A2' as const, label: 'A2 换脸+身材', hint: 'A1 + 身形比例取自参考图 1，删掉三围等具体数字' },
-  { id: 'A3' as const, label: 'A3 全身含姿态', hint: 'A2 + 整体姿态与肢体关系取自参考图 1，构图可让步' },
-]
-
-/** 锁脸强度（P121-123）。 */
-const LOCK_STRENGTHS = [
-  { id: 'short' as const, label: '短', hint: '「面部 100% 取自参考图 1，不做任何改动。」适合精简版/Gemini 短句' },
-  { id: 'medium' as const, label: '中', hint: '推荐：写明五官/脸型/肤色/发际线以参考图为准，不做美化整形' },
-  { id: 'strong' as const, label: '强', hint: '难图用：禁止依据文字重设任何面部特征，冲突时以参考图为准' },
-]
-
-/** 服装档位（B1/B2/B3）。 */
-const CLOTHING_MODES = [
-  { id: 'B1' as const, label: 'B1 保留原图', hint: '款式/领型/面料/图案完全按原图，不改颜色不加配饰（默认）' },
-  { id: 'B2' as const, label: 'B2 跟参考图', hint: '款式/面料/图案/配色取自参考图 1 = 生图时你贴的那张目标人物图；反推只写归属，不写原图那件衣服' },
-  { id: 'B3' as const, label: 'B3 自填', hint: '手工描述：款式/颜色/面料/领型/下摆五项' },
-]
-
-/** 姿态档位（仅 A2；A3 的姿态由档位自带）。 */
-const POSE_MODES = [
-  { id: 'C1' as const, label: 'C1 保持原图', hint: '姿态完全按原图，只换身材' },
-  { id: 'C2' as const, label: 'C2 跟参考图', hint: '姿态/重心/四肢/手部取自参考图 1 = 生图时你贴的那张目标人物图；反推只写归属，不写原图姿态' },
-  { id: 'C3' as const, label: 'C3 自填', hint: '手写姿态：重心 / 躯干朝向 / 双臂 / 视线' },
-]
-
-/** 重绘强度（D1/D2/D3）。 */
-const REDRAW_MODES = [
-  { id: 'D1' as const, label: 'D1 保守', hint: '除脸以外一律维持原样，改动只限面部区域' },
-  { id: 'D2' as const, label: 'D2 平衡', hint: '保骨架，允许背景道具褶皱自然重绘（默认）' },
-  { id: 'D3' as const, label: 'D3 激进', hint: '只锁脸/姿态/影调，其余重新组织' },
-]
-
-/** B3 自填的最小校验：「款式/颜色/面料/领型/下摆」至少提到两项且 ≥10 字。 */
-const CLOTHING_KEYWORDS = ['款', '颜色', '色', '面料', '材质', '领', '下摆', '袖', '版型']
-
-/**
- * 校验 B3 自填描述。
- * @returns 不通过时返回给用户看的一句话；通过返回 undefined。
- */
-function clothingIssue(text: string): string | undefined {
-  const value = text.trim()
-  if (value === '') return 'B3 需要填写服装描述'
-  if (value.length < 10) return '太短了，至少 10 个字'
-  const hits = CLOTHING_KEYWORDS.filter((keyword) => value.includes(keyword)).length
-  if (hits < 2) return '请补全款式 / 颜色 / 面料 / 领型 / 下摆'
-  return undefined
-}
+const DIALECTS = optionsOf('dialect')
+const NSFW_TIERS = optionsOf('nsfw')
+const PERSON_MODES = optionsOf('person')
+const LOCK_STRENGTHS = optionsOf('lockStrength')
+const CLOTHING_MODES = optionsOf('clothing')
+const POSE_MODES = optionsOf('pose')
+const REDRAW_MODES = optionsOf('redraw')
 
 /** 运行态类型搬到了执行体（`./reverse-runner.ts`）：状态不再只属于这一次挂载。 */
-
-/**
- * 姿态是否「跟参考图」：A3 自带（全身含姿态），A2 靠 C2。
- *
- * 与服务端 `src/reverse/rules.ts` 的同名判断**必须同口径** —— 客户端用它决定
- * 「要不要显示姿态参考图槽」，服务端用它决定「要不要把图算进请求」。
- */
-function poseFollowsReference(options: ReverseOptions): boolean {
-  if (options.person === 'A3') return true
-  if (options.person === 'A2') return (options.pose ?? 'C1') === 'C2'
-  return false
-}
 
 /** 图片元信息（判定行的数据源）。 */
 interface ImageMeta {
@@ -315,18 +246,6 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
    */
   const [activeModel, setActiveModel] = useState<ActiveModelResult | undefined>(undefined)
   const [extraOpen, setExtraOpen] = useState(false)
-  /**
-   * 附加参考图（老板 2026-11-16 拍板的口径）。
-   *
-   * · `clothingRef` 只在「服装 = B2」时出现：传了 → 反推模型当场看图把衣物写成文字，
-   *   生图不用再贴；不传 → 提示词写「取自参考图 1」，生图时他贴目标人物图。
-   * · `poseRef` 只在「姿态跟参考图」时出现（A3 自带 / A2+C2）。
-   *
-   * 两张图**只存在内存、不落盘**：源图一条键已经能占到 localStorage 2 MB 配额，
-   * 再加两张必撞配额，会把参数与正文一起写不进去。刷新后需重选，界面有写明。
-   */
-  const [clothingRef, setClothingRef] = useState('')
-  const [poseRef, setPoseRef] = useState('')
   /** 反推技能状态（目录 / 文件数 / 更新时间），技能升级后能当场看到是否生效。 */
   const [skill, setSkill] = useState<ReverseSkillStatus | undefined>(undefined)
 
@@ -589,50 +508,19 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
   const canReverse = image !== '' && run.kind !== 'running' && activeModel?.ok === true
 
   /**
-   * 选一张**附加参考图**（服饰 / 姿态）。
-   *
-   * 只做读 + 缩 + 存内存；是不是随请求发出去由档位决定（见 `reverse()`）。
-   */
-  const acceptRefFile = useCallback(async (kind: 'clothing' | 'pose', file: File) => {
-    if (!file.type.startsWith('image/')) {
-      flash('err', '只支持图片文件')
-      return
-    }
-    try {
-      const reduced = await shrink(await readAsDataUrl(file))
-      if (kind === 'clothing') setClothingRef(reduced)
-      else setPoseRef(reduced)
-      flash('ok', kind === 'clothing'
-        ? '已加服饰参考图：反推时把衣服写成文字，生图不用再贴'
-        : '已加姿态参考图：反推时把姿态写成文字，生图不用再贴')
-    } catch (error) {
-      flash('err', `读取图片失败：${error instanceof Error ? error.message : String(error)}`)
-    }
-  }, [flash])
-
-  // 档位改了就把不再适用的附加图清掉 —— 留着它只会让人以为「传了却没生效」。
-  useEffect(() => {
-    if (options.clothing !== 'B2' && clothingRef !== '') setClothingRef('')
-  }, [options.clothing, clothingRef])
-  useEffect(() => {
-    if (!poseFollowsReference(options) && poseRef !== '') setPoseRef('')
-  }, [options.person, options.pose, poseRef])
-
-  /**
    * 反推。
    *
    * 请求不在这里发，交给执行体（`startReverse`）：组件随时可能被卸载，
    * 而一次反推要跑 60–175 秒 —— 请求必须活得比面板久。
+   *
+   * 只发一张图（原图）：附加图已于 2026-11-16 删除，换脸 / 换衣 / 换姿势的图
+   * 一律在生图阶段贴（需求 FR-1）。
    */
   const reverse = useCallback(() => {
     if (image === '' || run.kind === 'running') return
     setNotice(undefined)
-    startReverse({
-      source: image,
-      ...(options.clothing === 'B2' && clothingRef !== '') ? { clothing: clothingRef } : {},
-      ...(poseFollowsReference(options) && poseRef !== '') ? { pose: poseRef } : {},
-    }, options)
-  }, [image, options, clothingRef, poseRef, run])
+    startReverse({ source: image }, options)
+  }, [image, options, run])
 
   /** 取消在飞反推：这是唯一会中止上游（省 token）的入口。 */
   const cancel = useCallback(() => {
@@ -699,9 +587,7 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
         person: options.person,
         lockStrength: options.lockStrength,
         clothing: options.clothing,
-        clothingRef: clothingRef !== '',
         pose: options.pose,
-        poseRef: poseRef !== '',
         redraw: options.redraw,
         nsfw: options.nsfw,
         dialect: options.dialect,
@@ -712,7 +598,7 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
       LOCK_DIMENSIONS,
       DEFAULT_LOCKS,
     ),
-    [options, selectedLocks, selectedCards, clothingRef, poseRef],
+    [options, selectedLocks, selectedCards],
   )
   /**
    * 排序：最近改动那组排最前（选哪个就先看到哪个的解释），其余保持固定顺序。
@@ -752,11 +638,17 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
    * 的 C1 会让同一份提示词里同时出现「姿态取自参考图」和「姿态完全按原图」，
    * 模型只能随机听一句（2026-11-16 顺带修掉的既有矛盾）。
    */
-  const poseAvailable = options.person === 'A2'
-  /** 姿态要不要跟参考图（A3 自带 / A2+C2）——决定「姿态参考图」槽是否出现。 */
-  const poseFromRef = poseFollowsReference(options)
+  /** 姿态档只在 A2 可选（判断在 `spec.ts`，界面不手写依赖）。 */
+  const poseAvailable = poseSelectable(options)
   /** B3 自填的问题提示（通过时为 undefined）。 */
   const clothingProblem = options.clothing === 'B3' ? clothingIssue(options.clothingText ?? '') : undefined
+  /**
+   * 本次要贴几张参考图、各是什么角色（与提示词开头的分工表同源）。
+   *
+   * 参数区底部那行小字就靠它：「生图需贴 2 张参考图：1 面部 · 2 服装」。
+   * 抽成 Δ 派生而不是界面自己数，是因为编号顺序（面部 → 服装 → 姿态）只有一处定义。
+   */
+  const referenceHint = useMemo(() => referenceHintText(buildDelta(options)), [options])
 
   const selectedCount =
     selectedLocks.length
@@ -977,7 +869,7 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
             )}
           </div>
 
-          {/* 服装三档（B2 之后按「生图贴参考图 / 反推先给服饰图」两态展开）+ B3 自填 */}
+          {/* 服装三档（B1 保留原图 / B2 跟参考图 / B3 自填，单态：跟参考图时生图阶段贴） */}
           <div className={styles.optRow}>
             <span className={styles.cl}>服装</span>
             {CLOTHING_MODES.map((mode) => (
@@ -996,44 +888,7 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
             )}
           </div>
 
-          {/*
-            B2 的两态（老板 2026-11-16 定稿，这里是第二版）：
-            · 不传服饰图 = **正常路径**：提示词只写「服装取自参考图 1」，生图时他贴目标人物图。
-              没有「目标图能看清服装」这种前置勾选了 —— 旧实现不勾就把 B2 降回 B1（按原图服装），
-              等于又拿反推那张原图当参考，正是老板指出的错。
-            · 传了服饰图 = 态 2：反推模型当场看图，把款式/颜色/面料写成文字，生图不用再贴。
-          */}
-          {options.clothing === 'B2' && (
-            <div className={styles.optRow}>
-              <span className={`${styles.cl} ${styles.clWide}`}>服饰图</span>
-              {clothingRef === '' ? (
-                <label className={styles.refAdd} title="可选（不是必填）：不传＝提示词写「服装取自参考图 1」，生图时你贴目标人物图；传了＝反推时就把衣服写成文字，生图不用再贴">
-                  <input
-                    type="file"
-                    accept="image/*"
-                    style={{ display: 'none' }}
-                    onChange={(event) => {
-                      const file = event.target.files?.[0]
-                      event.target.value = ''
-                      if (file !== undefined) void acceptRefFile('clothing', file)
-                    }}
-                  />
-                  + 加服饰参考图
-                </label>
-              ) : (
-                <span className={styles.refChip}>
-                  <img src={clothingRef} alt="服饰参考图" />
-                  <em>反推时写成文字</em>
-                  <button type="button" aria-label="移除服饰参考图" onClick={() => setClothingRef('')}>×</button>
-                </span>
-              )}
-              <span className={styles.refTip}>
-                {clothingRef === ''
-                  ? '不传（默认）＝服装写明「取自参考图 1」，你生图时贴那张参考图'
-                  : '已传＝反推时把衣服写成文字，生图不用再贴服饰图'}
-              </span>
-            </div>
-          )}
+          {/* B2 单态：没有附加图槽，服装图在生图阶段贴（2026-11-16 重构，需求 FR-1.2） */}
 
           {options.clothing === 'B3' && (
             <div className={styles.optRow}>
@@ -1089,40 +944,9 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
           )}
 
           {/*
-            姿态跟参考图时才出现（A3 自带 / A2+C2）：
-            不传 → 提示词写「姿态取自参考图 1」；传了 → 反推时把姿态写成文字，生图不用再贴。
+            姿态图槽已于 2026-11-16 删除：姿态跟参考图时，那张图在**生图阶段**贴，
+            反推只写归属句（需求 FR-1.2 / FR-7）。
           */}
-          {poseFromRef && (
-            <div className={styles.optRow}>
-              <span className={`${styles.cl} ${styles.clWide}`}>姿态图</span>
-              {poseRef === '' ? (
-                <label className={styles.refAdd} title="可选。传了＝反推时就把姿态写成文字，生图不用再贴；不传＝提示词写「取自参考图 1」">
-                  <input
-                    type="file"
-                    accept="image/*"
-                    style={{ display: 'none' }}
-                    onChange={(event) => {
-                      const file = event.target.files?.[0]
-                      event.target.value = ''
-                      if (file !== undefined) void acceptRefFile('pose', file)
-                    }}
-                  />
-                  + 加姿态参考图
-                </label>
-              ) : (
-                <span className={styles.refChip}>
-                  <img src={poseRef} alt="姿态参考图" />
-                  <em>反推时写成文字</em>
-                  <button type="button" aria-label="移除姿态参考图" onClick={() => setPoseRef('')}>×</button>
-                </span>
-              )}
-              <span className={styles.refTip}>
-                {poseRef === ''
-                  ? '不传（默认）＝姿态写明「取自参考图 1」，你生图时贴那张参考图'
-                  : '已传＝反推时把姿态写成文字，生图不用再贴姿态图'}
-              </span>
-            </div>
-          )}
 
           <div className={styles.optRow}>
             <span className={styles.cl}>锁定</span>
@@ -1214,6 +1038,14 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
                 onChange={(event) => setOpt('extra', event.target.value)}
               />
             </div>
+          )}
+
+          {/*
+            替换模式下必须提前说清「生图要贴几张、各是什么角色」（需求 FR-6.1 / FR-12.2）。
+            这行字由 Δ 的 referencePlan 生成，与提示词开头的分工表、生图面板的槽位标签同源。
+          */}
+          {referenceHint !== '' && (
+            <div className={styles.refHint} data-act="reference-hint">{referenceHint}</div>
           )}
         </div>
 

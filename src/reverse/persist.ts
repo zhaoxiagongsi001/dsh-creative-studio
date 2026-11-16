@@ -31,6 +31,19 @@
  *      只是下次挂载恢复不回来。只在控制台留一条 warn。
  */
 import type { ReverseOptions } from '../client/types.ts'
+import { LOCK_DIMENSIONS, PERSON_IDS, CLOTHING_IDS, POSE_IDS, REDRAW_IDS, LOCK_STRENGTH_IDS, NSFW_IDS, DIALECT_IDS } from './spec.ts'
+
+/**
+ * 六个锁定维度（顺序即界面顺序）。
+ *
+ * **定义已搬到 `spec.ts`**（档位单一事实源，2026-11-16 重构）：持久化层与界面
+ * 曾经各存一份清单，安静漂移的后果是「存档里的维度名不在界面上，勾不出也取消不了」。
+ * 这里只做转发，保证老调用方不用改。
+ */
+export { LOCK_DIMENSIONS }
+
+/** 默认勾选的锁定维度（与旧插件一致）。 */
+export const DEFAULT_LOCKS: readonly string[] = ['构图', '光线', '姿态', '色调']
 
 /** 参数 + 正文 + 尺寸那条键。 */
 export const REVERSE_STATE_KEY = 'dsh-creative.reverse.state.v1'
@@ -41,11 +54,6 @@ export const STUDIO_MODE_KEY = 'dsh-creative.studio.mode.v1'
 
 /** 快照格式版本，供将来迁移用。 */
 export const REVERSE_SNAPSHOT_VERSION = 1
-
-/** 六个锁定维度（顺序即界面顺序，对应 `person-replace-spec.md` 的锁定项）。 */
-export const LOCK_DIMENSIONS: readonly string[] = ['构图', '光线', '服装', '姿态', '背景', '色调']
-/** 默认勾选的锁定维度（与旧插件一致）。 */
-export const DEFAULT_LOCKS: readonly string[] = ['构图', '光线', '姿态', '色调']
 
 /** 正文长度上限（与 `draft-store.ts` 的 `MAX_DRAFT_PROMPT` 同口径）。 */
 export const MAX_SNAPSHOT_TEXT = 20000
@@ -275,19 +283,21 @@ export function coerceReverseOptions(raw: unknown): ReverseOptions {
   }
 
   return {
-    person: oneOf(source.person, ['none', 'A1', 'A2', 'A3'] as const, base.person ?? 'none'),
-    clothing: oneOf(source.clothing, ['B1', 'B2', 'B3'] as const, base.clothing ?? 'B1'),
+    // 枚举白名单来自 `spec.ts`（档位单一事实源），不再手抄一份 —— 手抄那份一旦漂移，
+    // 表现是「界面能选、存档却被收敛回默认」，而且没有任何断言知道它漂了。
+    person: oneOf(source.person, PERSON_IDS, base.person ?? 'none'),
+    clothing: oneOf(source.clothing, CLOTHING_IDS, base.clothing ?? 'B1'),
     clothingText: textOf(source.clothingText, MAX_SNAPSHOT_OPTION_TEXT),
-    pose: oneOf(source.pose, ['C1', 'C2', 'C3'] as const, base.pose ?? 'C1'),
+    pose: oneOf(source.pose, POSE_IDS, base.pose ?? 'C1'),
     poseText: textOf(source.poseText, MAX_SNAPSHOT_OPTION_TEXT),
-    redraw: oneOf(source.redraw, ['D1', 'D2', 'D3'] as const, base.redraw ?? 'D2'),
-    lockStrength: oneOf(source.lockStrength, ['short', 'medium', 'strong'] as const, base.lockStrength ?? 'medium'),
+    redraw: oneOf(source.redraw, REDRAW_IDS, base.redraw ?? 'D2'),
+    lockStrength: oneOf(source.lockStrength, LOCK_STRENGTH_IDS, base.lockStrength ?? 'medium'),
     // 年龄口径是「成年」这类短词，不是自由文本。
     ageText: textOf(source.ageText, 40),
     locks,
     cards: coerceCards(source.cards),
-    nsfw: oneOf(source.nsfw, ['', 'L1', 'L2', 'L3'] as const, ''),
-    dialect: oneOf(source.dialect, ['gpt', 'gemini', 'qwen'] as const, 'gpt'),
+    nsfw: oneOf(source.nsfw, NSFW_IDS, ''),
+    dialect: oneOf(source.dialect, DIALECT_IDS, 'gpt'),
     extra: textOf(source.extra, MAX_SNAPSHOT_OPTION_TEXT),
   }
 }

@@ -45,7 +45,13 @@ import { FORGE_PRESET_NAME, collectConfigSources, collectPatchSources, defaultPa
 import { handleCards, handleReverse, handleActiveModel, routeOf, activeModelOf, decodeDataUrl } from './reverse/generate.ts'
 import { parseReverseOutput } from './reverse/protocol.ts'
 import { inferType, matchCards } from './reverse/infer.ts'
-import { instructionsOf, skillStatus, buildSystem, setSkillDirOverrideForTests } from './reverse/rules.ts'
+import { instructionsOf, buildDeltaCached, renderL2 } from './reverse/rules.ts'
+import { buildSystem, composeSystem, diagnose, SYSTEM_CHAR_LIMIT } from './reverse/compose.ts'
+import { skillStatus, setSkillDirOverrideForTests, loadSkillForPrompt, dropSection, stripFrontmatter, DEFAULT_DROP_SECTIONS } from './reverse/skill.ts'
+import { buildDelta, referenceHintText, referenceLabels, referencePlanText, dimensionOf } from './reverse/delta.ts'
+import { SPEC_GROUPS, SPEC_OPTIONS, LOCK_DIMENSIONS, PERSON_IDS, CLOTHING_IDS, POSE_IDS, REDRAW_IDS, LOCK_STRENGTH_IDS, NSFW_IDS, DIALECT_IDS, optionsOf, specOption, poseFollowsReference, poseSelectable, clothingIssue, requirementMet, optionSelectable } from './reverse/spec.ts'
+import { LAYER_BUDGETS, LAYER_ORDER, LAYER_TITLES, budgetViolations, referenceTableMatches, SKILL_PREAMBLE } from './reverse/layers.ts'
+import { SKILL_OVERRIDE_RULES, overridesFor, ALWAYS_OVERRIDDEN } from './reverse/skill-overrides.ts'
 import { coerceReverseOptions, coerceReverseSnapshot, coerceStoredImage, coerceStudioMode, defaultReverseOptions, REVERSE_IMAGE_KEY, REVERSE_SNAPSHOT_VERSION, REVERSE_STATE_KEY, STUDIO_MODE_KEY } from './reverse/persist.ts'
 // 生图运行态/报错的本地持久化收敛函数（2026-11-15）：与反推那套同形但不共用实现
 // （中断判定窗口不同：反推 6 小时、生图 30 分钟）。从宿主半边导出，供
@@ -1354,6 +1360,50 @@ export function apply(ctx: HostContextLike): void {
 // 反推技能：`scripts/rules-check.mjs` 离线断言「可配置 + 动态扫 references」要用到后三个。
 // ⚠️ 必须与上面合并成**一条** export 语句：宿主手写 bundler 只收集名字、不解析转发来源。
 export { explorerTarget, routeOf, activeModelOf, decodeDataUrl, parseReverseOutput, instructionsOf, inferType, matchCards, buildSystem, skillStatus, setSkillDirOverrideForTests }
+// 反推重构（2026-11-16，v0.3.0）新增的模块：自检脚本要能离线断言
+// 「Δ 正确 / 分层顺序与预算 / 分工表编号一致 / spec 每档都有说明」，所以全部转出。
+export {
+  composeSystem,
+  diagnose,
+  SYSTEM_CHAR_LIMIT,
+  renderL2,
+  buildDelta,
+  buildDeltaCached,
+  referencePlanText,
+  referenceLabels,
+  referenceHintText,
+  dimensionOf,
+  SPEC_GROUPS,
+  SPEC_OPTIONS,
+  LOCK_DIMENSIONS,
+  PERSON_IDS,
+  CLOTHING_IDS,
+  POSE_IDS,
+  REDRAW_IDS,
+  LOCK_STRENGTH_IDS,
+  NSFW_IDS,
+  DIALECT_IDS,
+  optionsOf,
+  specOption,
+  poseFollowsReference,
+  poseSelectable,
+  clothingIssue,
+  requirementMet,
+  optionSelectable,
+  LAYER_BUDGETS,
+  LAYER_ORDER,
+  LAYER_TITLES,
+  budgetViolations,
+  referenceTableMatches,
+  SKILL_PREAMBLE,
+  SKILL_OVERRIDE_RULES,
+  overridesFor,
+  ALWAYS_OVERRIDDEN,
+  loadSkillForPrompt,
+  dropSection,
+  stripFrontmatter,
+  DEFAULT_DROP_SECTIONS,
+}
 // 反推状态的本地持久化（纯函数，不碰 DOM）：`scripts/persist-check.mjs` 要在 node 里
 // 断言「手改过 / 旧版本写脏的存档不会把面板搞崩」，所以从这里导出。
 export { coerceReverseOptions, coerceReverseSnapshot, coerceStoredImage, coerceStudioMode, defaultReverseOptions, REVERSE_IMAGE_KEY, REVERSE_SNAPSHOT_VERSION, REVERSE_STATE_KEY, STUDIO_MODE_KEY }

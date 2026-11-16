@@ -105,11 +105,7 @@ export const PARAM_NOTE_GROUPS: readonly ParamNoteGroup[] = [
       },
       {
         group: 'clothing', id: 'B2', label: 'B2 跟参考图', where: '第 1 段服装句',
-        change: '服装只写「取自参考图 1」，不写原图那件衣服', effect: '生图时贴的参考图决定衣服',
-      },
-      {
-        group: 'clothing', id: 'B2+ref', label: 'B2 跟参考图（已给服饰图）', where: '第 1 段服装句',
-        change: '反推时看图，把款式/颜色/面料写成具体文字', effect: '衣服按服饰图文字重建，生图不用再贴',
+        change: '服装只写「取自参考图 N（服装图）」，不写原图那件衣服', effect: '生图时贴的服装图决定衣服',
       },
       {
         group: 'clothing', id: 'B3', label: 'B3 自填', where: '第 1 段服装句',
@@ -128,11 +124,7 @@ export const PARAM_NOTE_GROUPS: readonly ParamNoteGroup[] = [
       },
       {
         group: 'pose', id: 'C2', label: 'C2 跟参考图', where: '第 1 段姿态句',
-        change: '姿态只写「取自参考图 1」，不写原图姿态', effect: '生图时贴的参考图决定姿势',
-      },
-      {
-        group: 'pose', id: 'C2+ref', label: 'C2 跟参考图（已给姿态图）', where: '第 1 段姿态句',
-        change: '反推时看图，把重心/躯干/四肢/视线写成具体文字', effect: '姿势按姿态图文字重建，生图不用再贴',
+        change: '姿态只写「取自参考图 N（姿态图）」，不写原图姿态', effect: '生图时贴的姿态图决定姿势',
       },
       {
         group: 'pose', id: 'C3', label: 'C3 自填', where: '第 1 段姿态句',
@@ -279,11 +271,7 @@ export interface NoteSelection {
   person?: 'none' | 'A1' | 'A2' | 'A3'
   lockStrength?: 'short' | 'medium' | 'strong'
   clothing?: 'B1' | 'B2' | 'B3'
-  /** 本次反推带了服饰参考图（B2 态 2）。 */
-  clothingRef?: boolean
   pose?: 'C1' | 'C2' | 'C3'
-  /** 本次反推带了姿态参考图（C2 态 2 / A3 态 2）。 */
-  poseRef?: boolean
   redraw?: 'D1' | 'D2' | 'D3'
   nsfw?: '' | 'L1' | 'L2' | 'L3'
   dialect?: 'gpt' | 'gemini' | 'qwen'
@@ -337,18 +325,14 @@ export function activeNotes(
   }
 
   const clothing = selection.clothing ?? 'B1'
-  if (clothing !== 'B1') {
-    // B2 有两态：给了服饰图 → 反推时就把衣服写成文字；没给 → 归属生图时贴的参考图。
-    push('clothing', clothing === 'B2' && selection.clothingRef === true ? 'B2+ref' : clothing)
-  }
+  if (clothing !== 'B1') push('clothing', clothing)
 
+  /**
+   * 姿态只有「A2 生效」这一种情况需要提示：A3 的姿态由档位自带（`A3` 那条说明已含），
+   * C2 在 A3 下不显示（需求 FR-2.2）。旧实现还分「给没给姿态图」两态，已随附加图删除。
+   */
   const pose = selection.pose ?? 'C1'
-  const poseRef = selection.poseRef === true
-  if (poseRef && (person === 'A3' || (person === 'A2' && pose === 'C2'))) {
-    push('pose', 'C2+ref', person === 'A3' ? '姿态跟姿态图' : undefined)
-  } else if (person === 'A2' && pose !== 'C1') {
-    push('pose', pose)
-  }
+  if (person === 'A2' && pose !== 'C1') push('pose', pose)
 
   const redraw = selection.redraw ?? 'D2'
   if (redraw !== 'D2') push('redraw', redraw)

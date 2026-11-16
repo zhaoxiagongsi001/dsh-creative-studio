@@ -48,6 +48,15 @@ export interface Settings {
    * 会在每次反推时**重新扫描**，所以技能升级 / 追加文件立刻生效，不必改插件。
    */
   reverseSkillDir: string
+  /**
+   * 反推技能里**要裁掉的章节标题**（默认 `['工作流程']`）。
+   *
+   * 理由：技能原本写给本地 agent，`## 工作流程` 里是 read_image 读图、save_prompt.py
+   * 保存 txt、回显判定理由这些流程步骤，本链路用不上，实测白占 1563 字符。
+   * 按**章节标题**匹配而不是行号，技能升级后顺序变了也指得准。
+   * 留空数组 = 全文加载（技能全文进 system）。
+   */
+  reverseSkillDropSections: string[]
 }
 
 /** 下发给浏览器的配置视图：字段与 Settings 相同，另加 Key 的两个状态位。 */
@@ -72,6 +81,9 @@ export const MIN_TIMEOUT_SEC = 5
 export const MAX_TIMEOUT_SEC = 3600
 /** 反推技能目录的最大长度（够写一个很深的绝对路径）。 */
 export const MAX_REVERSE_SKILL_DIR_CHARS = 260
+/** 裁章节清单：最多几项、单项最长多少字符。 */
+export const MAX_DROP_SECTIONS = 10
+export const MAX_DROP_SECTION_CHARS = 40
 
 /** 未配置时的默认值。宿主是权威；客户端 `defaults.ts` 那份只为首帧打底。 */
 export const DEFAULT_SETTINGS: Settings = {
@@ -86,6 +98,8 @@ export const DEFAULT_SETTINGS: Settings = {
   outputFormat: 'png',
   // 空串 = 用默认技能目录，行为与升级前完全一致。
   reverseSkillDir: '',
+  // 默认裁掉「工作流程」一节（给本地 agent 的流程步骤，本链路用不上）。
+  reverseSkillDropSections: ['工作流程'],
 }
 
 /**
@@ -156,7 +170,28 @@ export function coerceSettings(raw: unknown): Settings {
     reverseSkillDir: typeof source.reverseSkillDir === 'string'
       ? source.reverseSkillDir.trim().slice(0, MAX_REVERSE_SKILL_DIR_CHARS)
       : DEFAULT_SETTINGS.reverseSkillDir,
+    reverseSkillDropSections: coerceDropSections(source.reverseSkillDropSections),
   }
+}
+
+/**
+ * 宽松收敛「裁章节」清单。
+ *
+ * 磁盘文件可能被手改过：非数组退回默认，单项非法值直接丢掉（不整份作废），
+ * 空数组是**合法值**（= 全文加载），不能当成「没配」处理。
+ */
+function coerceDropSections(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [...DEFAULT_SETTINGS.reverseSkillDropSections]
+  const items: string[] = []
+  for (const item of raw) {
+    if (typeof item !== 'string') continue
+    const trimmed = item.trim()
+    if (trimmed === '' || /[\r\n]/.test(trimmed)) continue
+    if (trimmed.length > MAX_DROP_SECTION_CHARS) continue
+    if (!items.includes(trimmed)) items.push(trimmed)
+    if (items.length >= MAX_DROP_SECTIONS) break
+  }
+  return items
 }
 
 /** PUT 校验失败。 */
@@ -284,6 +319,29 @@ export function validatePatch(raw: unknown): PatchAcceptance | PatchRejection {
       return { ok: false, code: 'bad-skill-dir', message: '技能目录不能包含换行' }
     }
     patch.reverseSkillDir = trimmed
+  }
+
+  if ('reverseSkillDropSections' in source) {
+    const value = source.reverseSkillDropSections
+    if (!Array.isArray(value)) {
+      return { ok: false, code: 'bad-skill-drop', message: '裁章节清单必须是数组' }
+    }
+    if (value.length > MAX_DROP_SECTIONS) {
+      return { ok: false, code: 'bad-skill-drop', message: `最多裁 ${MAX_DROP_SECTIONS} 个章节` }
+    }
+    for (const item of value) {
+      if (typeof item !== 'string') {
+        return { ok: false, code: 'bad-skill-drop', message: '裁章节清单里只能是字符串' }
+      }
+      const trimmed = item.trim()
+      if (/[\r\n]/.test(trimmed)) {
+        return { ok: false, code: 'bad-skill-drop', message: '章节标题不能包含换行' }
+      }
+      if (trimmed.length > MAX_DROP_SECTION_CHARS) {
+        return { ok: false, code: 'bad-skill-drop', message: `章节标题太长（上限 ${MAX_DROP_SECTION_CHARS} 字符）` }
+      }
+    }
+    patch.reverseSkillDropSections = value.map((item) => (item as string).trim()).filter((item) => item !== '')
   }
 
   return { ok: true, patch }

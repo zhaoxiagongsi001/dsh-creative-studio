@@ -1,23 +1,40 @@
 /**
- * 反推规则自检：逐条断言「勾了某个档位，system 里就必须出现规范要求的那句话」。
+ * 反推规则自检：从「两态字面断言」改成「Δ + 分层 + 单一事实源」三组断言。
  *
- * 为什么值得单独写一个脚本：规则层的失败方式是**静默**的 —— 少拼一句锁脸句，
- * 界面看起来完全正常，只有出图的时候才发现脸跑了。三份规范里的必写句是
- * 「字面照抄」的要求，所以这里按字面断言。
+ * ## 为什么重写而不是打补丁
  *
- * 只测纯函数 `instructionsOf()`（不调模型、不花钱、不用起 DSH）。
+ * 旧脚本有 400 行、约 200 条断言，测的是「勾了什么 → system 里必须有哪句话」。
+ * 它全绿的时候 system 可能已经变形了（技能升级多一段、分层被调换、预算超了），
+ * 因为字面断言只认识它写死的那几句。2026-11-16 重构把责任拆开后，断言也拆成三类：
+ *
+ * 1. **语义**：每个档位的规范原文还得在（`docs/person-replace-spec.md` 的必写句）；
+ * 2. **结构**：分层顺序、每层预算、总长上限（需求 FR-5 / NFR-1）；
+ * 3. **一致性**：Δ 的标记与 L2 正文自洽、参考图编号与分工表完全一致、
+ *    `spec.ts` 的每个档位都有 fragment / note / 依赖声明 —— 这三条是「改一处漏三处」
+ *    不再复发的真正保险。
+ *
+ * 只测纯函数与拼装：不调模型、不花钱、不用起 DSH。
  * 用法：node scripts/rules-check.mjs
  */
 import path from 'node:path'
 import { readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { pathToFileURL } from 'node:url'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 const mod = await import(pathToFileURL(path.join(root, 'lib', 'index.js')).href)
+
+/** L2 正文（旧 `instructionsOf`，语义断言用它：快、无 IO）。 */
 const build = mod.instructionsOf
+/** 结构化拼装（分层与预算断言用它）。 */
+const compose = mod.composeSystem
+/** 12 组固定参数 —— 与 golden 快照同一份，避免自检与快照各写一套组合。 */
+const { CASES } = await import(pathToFileURL(path.join(root, 'scripts', 'golden', 'cases.mjs')).href)
+
+/** golden 的技能夹具：钉死 L4 内容，断言才可复现。 */
+const fixtureDir = path.join(root, 'scripts', 'golden', 'skill-fixture')
+mod.setSkillDirOverrideForTests(fixtureDir)
 
 const failures = []
 function check(name, ok, detail) {
@@ -32,30 +49,110 @@ function contains(text, needle, name) {
 
 /** 断言不包含某段文字。 */
 function lacks(text, needle, name) {
-  check(name ?? `不包含「${needle.slice(0, 30)}」`, !text.includes(needle))
+  check(name ?? `不包含「${needle.slice(0, 30)}」`, !text.includes(needle), needle.slice(0, 60))
 }
 
-// ============================================================ 硬规则（任何档位）
+/** 一项一项地断言一组文字都在。 */
+function containsAll(text, needles, prefix) {
+  for (const needle of needles) contains(text, needle, `${prefix}：${needle.slice(0, 26)}`)
+}
 
-const baseline = build({ person: 'none', dialect: 'gpt' })
-contains(baseline, '【硬规则】', '任何档位都带硬规则段')
-contains(baseline, '一律写明「成年」', '硬规则：必须写成年')
-contains(baseline, '没有 negative prompt 字段', '硬规则：禁止项要正向化（GPT 无负向字段）')
-contains(baseline, '量化一律降级为定性', '硬规则：量化降级为定性')
-contains(baseline, '不写真实品牌 Logo', '硬规则：不写真实品牌')
-contains(baseline, '不写 hex 色值', '硬规则：具体禁止项存在')
+// ============================================================ 一、L0 硬规则
 
-// ============================================================ 换人四档
+console.log('\n—— L0 硬规则 ——')
+const baselineBundle = await compose({ person: 'none', dialect: 'gpt' })
+const baseline = baselineBundle.layers.find((layer) => layer.id === 'L0').body
+containsAll(baseline, [
+  '一律写明「成年」',
+  '没有 negative prompt 字段',
+  '量化一律降级为定性',
+  '不写真实品牌 Logo',
+  '不写 hex 色值',
+  '不输出任何解释、判定过程',
+], '硬规则')
 
+// ============================================================ 二、分层顺序与预算（需求 FR-5 / NFR-1）
+
+console.log('\n—— 分层顺序与预算 ——')
+const { LAYER_ORDER, LAYER_BUDGETS, SYSTEM_CHAR_LIMIT } = mod
+
+/** 预算表本身也要钉死：有人为了「让断言变绿」悄悄放宽预算，这里当场红。 */
+const EXPECTED_BUDGETS = { L0: 600, L1: 500, L2: 3000, L3: 400, L2b: 1600, L4: 2800, L5: 800 }
+check(
+  '预算表与需求一致（L2b 按 2026-11-16 老板拍板 1600）',
+  JSON.stringify(LAYER_BUDGETS) === JSON.stringify(EXPECTED_BUDGETS),
+  JSON.stringify(LAYER_BUDGETS),
+)
+check('层顺序：L0 < L1 < L2 < L3 < L2b < L4 < L5', LAYER_ORDER.join(',') === 'L0,L1,L2,L3,L2b,L4,L5', LAYER_ORDER.join(','))
+check('全局上限 9500 字符', SYSTEM_CHAR_LIMIT === 9500, String(SYSTEM_CHAR_LIMIT))
+
+const bundles = []
+for (const item of CASES) bundles.push({ item, bundle: await compose(item.options) })
+
+const orderProblems = []
+for (const { item, bundle } of bundles) {
+  const positions = LAYER_ORDER.map((id) => ({ id, at: bundle.text.indexOf(`【${id} `) }))
+  const missing = positions.filter((pos) => pos.at < 0)
+  if (missing.length > 0) {
+    orderProblems.push(`${item.name}: 缺标记 ${missing.map((pos) => pos.id).join(',')}`)
+    continue
+  }
+  for (let index = 1; index < positions.length; index += 1) {
+    if (positions[index].at <= positions[index - 1].at) {
+      orderProblems.push(`${item.name}: ${positions[index].id} 排到了 ${positions[index - 1].id} 前面`)
+    }
+  }
+}
+check(`分层标记齐全且顺序正确（${bundles.length} 组）`, orderProblems.length === 0, orderProblems.slice(0, 3).join('；'))
+
+const budgetProblems = []
+const totalProblems = []
+for (const { item, bundle } of bundles) {
+  const diagnostics = mod.diagnose(bundle)
+  for (const violation of diagnostics.violations) {
+    budgetProblems.push(`${item.name}: ${violation.id} ${violation.chars}/${violation.budget}`)
+  }
+  if (diagnostics.totalOverLimit) totalProblems.push(`${item.name}: ${diagnostics.total}`)
+}
+check(`每层不超预算（${bundles.length} 组）`, budgetProblems.length === 0, budgetProblems.join('；'))
+check(`总长 ≤ ${SYSTEM_CHAR_LIMIT}（${bundles.length} 组）`, totalProblems.length === 0, totalProblems.join('；'))
+
+/** 打印实测分布（老板验收时要看的就是「到底短了多少」）。 */
+const totals = bundles.map(({ bundle }) => bundle.text.length)
+console.log(`        实测总长 ${Math.min(...totals)}–${Math.max(...totals)} 字符（重构前同参数约 10549）`)
+
+// ============================================================ 三、L1 任务契约（跨阶段事实）
+
+console.log('\n—— L1 任务契约 ——')
+const copyBundle = await compose({ person: 'none', clothing: 'B1', pose: 'C1' })
+contains(copyBundle.text, '本次反推的输入只有 1 张图：原图', 'L1：声明只看到原图')
+contains(copyBundle.text, '本次**不需要**贴参考图', 'L1：复刻模式明说不用贴图')
+lacks(copyBundle.text, '参考图 1 =', 'L1：复刻模式不给分工表')
+
+const replaceBundle = await compose({ person: 'A1', clothing: 'B2' })
+contains(replaceBundle.text, '本次生图会提供 2 张参考图', 'L1：替换模式给分工表（2 张）')
+contains(replaceBundle.text, '参考图 1 = 面部图', 'L1：面部图的「只取什么」')
+contains(replaceBundle.text, '参考图 2 = 服装图', 'L1：服装图的「只取什么」')
+contains(replaceBundle.text, '正文不许写具体内容', 'L1：声明正文禁区')
+contains(replaceBundle.text, '读图工具、回显判定理由、保存 txt 等本地流程步骤在本链路不适用', 'L1：流程步骤不适用（FR-6.6）')
+
+const a3Bundle = await compose({ person: 'A3' })
+contains(a3Bundle.text, '参考图 1 = 人物图', 'L1：A3 只一张人物图')
+contains(a3Bundle.text, '这张要能看清全身', 'L1：人物图要求全身（否则生图会编）')
+
+// ============================================================ 四、L2 语义（规范必写句，单态）
+
+console.log('\n—— L2 换人 A 组 ——')
 const a1 = build({ person: 'A1', lockStrength: 'medium', dialect: 'gpt' })
 contains(a1, '【换人档位 · A1】', 'A1：档位段落')
-contains(a1, '面部 100% 取自参考图 1：五官形状、脸型骨相、肤色、发际线与可辨识特征均以参考图 1 为准', 'A1：中强度锁脸句（原文）')
+contains(a1, '（强度：中）', 'A1：锁脸强度标注')
+contains(a1, '五官形状、脸型骨相、肤色、发际线与可辨识特征均以参考图 1为准', 'A1：中强度锁脸句（原文）')
 contains(a1, '取自参考图 1：① 面部结构与五官形状', 'A1：取 / 不取清单（取自）')
-contains(a1, '不取自参考图 1：① 服装款式、面料与图案', 'A1：取 / 不取清单（不取自）')
+contains(a1, '不取自参考图 1：① 服装款式、面料与图案', 'A1：不取清单含服装（B1 时）')
 contains(a1, '冲突优先级：① 身份保真（脸） ＞ ② 光效', 'A1：冲突优先级（原文）')
 contains(a1, '必须保留：① 面部 100% 取自参考图 1，不得二次创作五官', 'A1：6 段身份锁（A1 版）')
 contains(a1, '严格禁止：改动脸型与五官比例', 'A1：6 段禁止项（A1 版）')
-contains(a1, '验收：100% 放大后，面部各特征点位置与参考图 1 一致', 'A1：一致性验收句')
+contains(a1, '验收：100% 放大后，面部各特征点位置与参考图一致', 'A1：一致性验收句')
 lacks(a1, '身形比例取自参考图 1', 'A1：不该出现 A2 的身形归属句')
 
 const a2 = build({ person: 'A2', dialect: 'gpt' })
@@ -63,46 +160,36 @@ contains(a2, '【换人档位 · A2】', 'A2：档位段落')
 contains(a2, '删掉三围/罩杯/腿长比例等具体数字', 'A2：必须删掉身材具体数字')
 contains(a2, '必须保留：身形比例取自参考图 1，服装款式与图案保持原图不变', 'A2：6 段身份锁（A2 版）')
 contains(a2, '服装合身度可让步', 'A2：让步表')
+contains(a2, '取自参考图 1：① 面部结构与五官形状', 'A2：取清单')
+contains(a2, '⑤ 身材比例与体态', 'A2：取清单含身形')
 
 const a3 = build({ person: 'A3', dialect: 'gpt' })
 contains(a3, '【换人档位 · A3】', 'A3：档位段落')
-contains(a3, '3 段末必须追加：取景以「完整呈现参考图的姿态」为准', 'A3：3-Shot 让步句')
+contains(a3, '3 段末必须追加：取景以「完整呈现参考图 1的姿态」为准', 'A3：3-Shot 让步句')
+contains(a3, '姿态：整体姿态、身体重心、四肢角度与手部动作取自参考图 1（人物图，与面部同源）', 'A3：姿态归属人物图')
+contains(a3, '⑥ 整体姿态与肢体关系', 'A3：取清单含姿态')
 contains(a3, '必须保留：姿态与肢体关系取自参考图 1', 'A3：6 段身份锁（A3 版）')
-contains(a3, '构图位置可让步', 'A3：让步表')
 
-// 锁脸三档
+console.log('\n—— L2 锁脸强度三档 ——')
 const short = build({ person: 'A1', lockStrength: 'short' })
 contains(short, '面部 100% 取自参考图 1，不做任何改动。', '锁脸 · 短档原文')
-const strong = build({ person: 'A1', lockStrength: 'strong' })
-contains(strong, '禁止依据文字描述重新设计任何面部特征', '锁脸 · 强档原文')
+const strongLock = build({ person: 'A1', lockStrength: 'strong' })
+contains(strongLock, '禁止依据文字描述重新设计任何面部特征', '锁脸 · 强档原文')
 lacks(short, '禁止依据文字描述重新设计任何面部特征', '锁脸 · 短档不混入强档措辞')
 
-// ============================================================ 服装 B1/B2/B3
-
+console.log('\n—— L2 服装 B 组（单态）——')
 const b1 = build({ person: 'A1', clothing: 'B1' })
 contains(b1, '款式、领型、袖型、下摆长度、面料与图案完全按原图', 'B1：保留原图原文')
 
-// ---------------------------------------------------------------- 服装 B2 两态（2026-11-16 修）
-//
-// 老板原话：选「跟参考图」时，实际想去「生图时贴的那张目标人物图」里取服装；
-// 旧实现写成「参考图（即本图）」＝反推的那张原图，于是 B2 ≡ B1，选了等于没选。
-// 现在：没给服饰图 → 归属「参考图 1」；给了服饰图 → 反推时就把衣服写成文字。
-const b2Visible = build({ person: 'A1', clothing: 'B2' })
-contains(b2Visible, '款式、面料、图案与配色**取自参考图 1**', 'B2 态1：服装取自参考图 1（不是「即本图」）')
-contains(b2Visible, '不要写原图那件衣服', 'B2 态1：明确禁止把原图衣服写成文字')
-contains(b2Visible, '【态 1 · 服装跟生图参考图】', 'B2 态1：给出「生图时才给参考图」的显式提醒')
-lacks(b2Visible, '即本图', 'B2 态1：不再出现「即本图」这个错误归属')
-lacks(b2Visible, '按 B1 口径处理', 'B2 态1：不再降级成「按原图服装」（旧实现不勾「目标图能看清服装」就降级）')
-lacks(b2Visible, '不取自参考图 1：① 服装款式、面料与图案', 'B2 态1：不取清单里的服装条已撤掉（否则自相矛盾）')
-lacks(b2Visible, '③ 原图的服装款式、背景与道具', 'B2 态1：A1 身份锁不再要求服装照原图')
-
-const b2Vision = build({ person: 'A2', clothing: 'B2', clothingRef: true })
-contains(b2Vision, '随本消息附上的服饰参考图', 'B2 态2：要求看图把衣物写成文字')
-contains(b2Vision, '【多图分工】', 'B2 态2：多图分工段出现')
-contains(b2Vision, '款式 / 颜色 / 面料 / 领型 / 袖型 / 下摆 / 图案', 'B2 态2：明确只取衣物信息')
-lacks(b2Vision, '服装：款式、面料、图案与配色**取自参考图 1**', 'B2 态2：不再写归属「参考图 1」')
-lacks(b2Vision, '必须保留：身形比例取自参考图 1，服装款式与图案保持原图不变', 'B2 态2：A2 身份锁的服装句已改口')
-
+const b2 = build({ person: 'A1', clothing: 'B2' })
+contains(b2, '款式、面料、图案与配色取自参考图 2（服装图）', 'B2：归属「参考图 2」而不是「即本图」')
+contains(b2, '不要写原图那件衣服', 'B2：明确禁止把原图衣服写成文字')
+contains(b2, '1.4 段只写这句归属', 'B2：只写归属句')
+lacks(b2, '即本图', 'B2：不再出现「即本图」这个错误归属')
+lacks(b2, '按 B1 口径处理', 'B2：不降级成「按原图服装」')
+lacks(b2, '不取自参考图 1：① 服装款式、面料与图案', 'B2：不取清单里的服装条已撤掉（否则自相矛盾）')
+lacks(b2, '③ 原图的服装款式、背景与道具', 'B2：A1 身份锁不再要求服装照原图')
+lacks(b2, '随本消息附上的服饰参考图', 'B2：不再有「看图写文字」的态 2')
 
 const b3 = build({ person: 'A1', clothing: 'B3', clothingText: '米白细针织长袖圆领，下摆及髋' })
 contains(b3, '服装：米白细针织长袖圆领', 'B3：自填内容进指令')
@@ -110,36 +197,19 @@ contains(b3, '须含款式/颜色/面料/领型/下摆五项', 'B3：五项要�
 const b3Empty = build({ person: 'A1', clothing: 'B3', clothingText: '' })
 contains(b3Empty, '留出明确占位并标注', 'B3 空内容：留占位而不是瞎编')
 
-// ============================================================ 姿态 C1/C2/C3
-
+console.log('\n—— L2 姿态 C 组（单态）——')
 const c1 = build({ person: 'A2', pose: 'C1' })
 contains(c1, '姿态：姿态、重心与四肢角度完全按原图', 'C1：保持原图')
-// 姿态 C2 两态：旧实现写「取自参考图（即本图）」＝ C1 的同义词；现在归属「参考图 1」。
 const c2 = build({ person: 'A2', pose: 'C2' })
-contains(c2, '姿态：整体姿态、身体重心、四肢角度与手部动作**取自参考图 1**', 'C2 态1：姿态取自参考图 1')
-lacks(c2, '即本图', 'C2 态1：不再出现「即本图」')
-const c2Vision = build({ person: 'A2', pose: 'C2', poseRef: true })
-contains(c2Vision, '随本消息附上的姿态参考图', 'C2 态2：要求看图把姿态写成文字')
-contains(c2Vision, '【多图分工】', 'C2 态2：多图分工段出现')
-lacks(c2Vision, '姿态：整体姿态、身体重心、四肢角度与手部动作**取自参考图 1**', 'C2 态2：不再写归属「参考图 1」')
-// A3 的天赋口径：姿态取自参考图 1（档位自带），给了姿态图则改按图写文字。
-const a3Pose = build({ person: 'A3', locks: ['构图', '光线', '姿态', '色调'] })
-contains(a3Pose, '姿态：整体姿态、身体重心、四肢角度与手部动作**取自参考图 1**', 'A3：姿态取自参考图 1')
-contains(a3Pose, '已自动撤下：姿态', 'A3：默认锁里的「姿态」自动撤下（否则与档位口径对打）')
-lacks(a3Pose, '必须保留」：构图、光线、姿态、色调', 'A3：锁定清单里不再同时锁姿态')
-const a3Vision = build({ person: 'A3', poseRef: true })
-contains(a3Vision, '随本消息附上的姿态参考图', 'A3 态2：姿态改按图写文字')
-contains(a3Vision, '完整呈现 1.2 段文字描述的姿态', 'A3 态2：3 段取景句跟着改口')
+contains(c2, '姿态：整体姿态、身体重心、四肢角度与手部动作取自参考图 2（姿态图）', 'C2：归属「参考图 2」（无服装时）')
+lacks(c2, '即本图', 'C2：不再出现「即本图」')
+lacks(c2, '随本消息附上的姿态参考图', 'C2：不再有「看图写文字」的态 2')
 const c3 = build({ person: 'A2', pose: 'C3', poseText: '重心落左脚，躯干侧 45°' })
 contains(c3, '姿态：重心落左脚，躯干侧 45°', 'C3：自填内容进指令')
 const poseHidden = build({ person: 'A1', pose: 'C3', poseText: '不该出现' })
-lacks(poseHidden, '不该出现', 'A1：姿态档不生效（规范要求 A1 隐藏 C 组）')
-// A2+C2 时姿态来自参考图 1 → 默认锁「姿态」同样自动撤下
-const a2c2Locks = build({ person: 'A2', pose: 'C2', locks: ['构图', '光线', '姿态', '色调'] })
-contains(a2c2Locks, '已自动撤下：姿态（改由 参考图 1 决定）', 'A2+C2：默认锁「姿态」自动撤下')
+lacks(poseHidden, '不该出现', 'A1：姿态档不生效（A1 隐藏 C 组）')
 
-// ============================================================ 重绘 D1/D2/D3
-
+console.log('\n—— L2 重绘 D 组 ——')
 const d1 = build({ person: 'A1', redraw: 'D1' })
 contains(d1, '允许的改动仅限面部区域', 'D1：保守措辞')
 const d3 = build({ person: 'A1', redraw: 'D3' })
@@ -147,8 +217,7 @@ contains(d3, '追求同一组拍摄条件下的另一张成片', 'D3：激进措
 const d2Default = build({ person: 'A1' })
 contains(d2Default, '允许对背景细节、道具摆放、布料褶皱作自然重绘', 'D2：未指定时默认平衡')
 
-// ============================================================ 卡片只进 2/5 段
-
+console.log('\n—— L2 锁定 / 卡片 / 追加 ——')
 const withCards = build({
   person: 'A1',
   cards: [{ name: '暖阳胶感', why: '暖调窗光', fragment: '暖调自然光自画面左侧窗户 45° 斜入' }],
@@ -157,46 +226,41 @@ contains(withCards, '**只**改写 2-Style 与 5-Scene lighting 两段', '卡片
 contains(withCards, '不得碰 1 段与 6 段', '卡片：明令不许碰身份锁段')
 contains(withCards, '暖调自然光自画面左侧窗户 45° 斜入', '卡片：片段进了指令')
 
-// ============================================================ NSFW 三档
-
+console.log('\n—— L2 NSFW 三档 ——')
 const l1 = build({ person: 'none', nsfw: 'L1' })
 contains(l1, '【NSFW 档位 · L1】', 'L1：档位段落')
 contains(l1, '换场景定性', 'L1：三个动作之一')
 contains(l1, '内衣/情趣内衣 → 蕾丝边吊带背心', 'L1：词对照表')
 lacks(l1, '服装完整覆盖躯干与四肢', 'L1：不该加 L2 的兜底句')
-
 const l2 = build({ person: 'none', nsfw: 'L2' })
 contains(l2, 'L2 必须**同时**做四件事', 'L2：四动作要求')
 contains(l2, '全文压缩 40–60%', 'L2：压缩比例')
 contains(l2, '服装完整覆盖躯干与四肢，贴合得体', 'L2：服装覆盖兜底句（原文）')
 contains(l2, '裸体/全裸 → 艺术人体研究', 'L2：词对照表')
 contains(l2, '放弃**「身体裸露程度」', 'L2：明示放弃项')
-
 const l3 = build({ person: 'none', nsfw: 'L3' })
 contains(l3, '【NSFW 档位 · L3】', 'L3：档位段落')
 contains(l3, '拆骨架：只保留 0（改成商业用途）/2/3/5/6 段', 'L3：拆骨架动作')
 contains(l3, '古典雕塑 / 艺术人体研究 / 时装大片剪影', 'L3：三框架')
 
-// ============================================================ 方言三档
-
+console.log('\n—— L2 方言三档 ——')
 const gemini = build({ person: 'none', dialect: 'gemini' })
 contains(gemini, '【方言 · Gemini（nano-banana）】', 'Gemini：方言段')
 contains(gemini, '300–800 字，5–12 行', 'Gemini：长度约束')
 contains(gemini, '不要「唯美」「高级感」「氛围拉满」', 'Gemini：禁模糊形容词')
 lacks(gemini, '1500–3000 字', 'Gemini：不该出现 GPT 的长度')
-
 const qwen = build({ person: 'none', dialect: 'qwen' })
 contains(qwen, '【方言 · Qwen Image】', 'Qwen：方言段')
 contains(qwen, '800–1500 字，每段 2–6 条', 'Qwen：长度与条数')
 contains(qwen, '禁止项**单列一节**', 'Qwen：禁止项单列')
-
 const gpt = build({ person: 'none', dialect: 'gpt' })
 contains(gpt, '【方言 · GPT Image 系列】', 'GPT：方言段')
 contains(gpt, '1500–3000 字', 'GPT：长度约束')
 contains(gpt, '少用 ｜、→、【】', 'GPT：符号限制')
 
-// ============================================================ 拼装顺序（§9 承重）
+// ============================================================ 五、拼装顺序（承重）
 
+console.log('\n—— L2 拼装顺序 ——')
 const full = build({
   person: 'A3',
   pose: 'C2',
@@ -208,32 +272,107 @@ const full = build({
   dialect: 'qwen',
   locks: ['构图'],
 })
-const order = [
-  '【硬规则】',
+const sequence = [
+  '【任务模式 · 替换】',
   '【换人档位 · A3】',
-  '【锁定】',
+  '【锁定',
   '【创意方向】',
   '【额外要求】',
   '【NSFW 档位 · L2】',
   '【方言 · Qwen Image】',
 ].map((marker) => ({ marker, at: full.indexOf(marker) }))
-const orderOk = order.every((item) => item.at >= 0)
-check('全选项：七段标记都存在', orderOk, order.filter((i) => i.at < 0).map((i) => i.marker).join(','))
-const sorted = order.every((item, index) => index === 0 || item.at > order[index - 1].at)
-check('全选项：顺序符合规范（A/B/C/D → 锁定 → 卡片 → 额外 → NSFW → 方言）', sorted, order.map((i) => i.at).join(' < '))
+check('全选项：七段标记都在', sequence.every((item) => item.at >= 0), sequence.filter((i) => i.at < 0).map((i) => i.marker).join(','))
+check(
+  '全选项：顺序为 模式 → A/B/C/D → 锁定 → 卡片 → 追加 → NSFW → 方言',
+  sequence.every((item, index) => index === 0 || item.at > sequence[index - 1].at),
+  sequence.map((i) => i.at).join(' < '),
+)
+check('NSFW 在方言之前（先降档再定文体）', full.indexOf('【NSFW 档位 · L2】') < full.indexOf('【方言 · Qwen Image】'))
 
-// 顺序的两条硬约束（规范里专门强调过的）
-const nsfwAt = full.indexOf('【NSFW 档位 · L2】')
-const dialectAt = full.indexOf('【方言 · Qwen Image】')
-check('NSFW 在方言之前（先降档再定文体）', nsfwAt < dialectAt, `${nsfwAt} < ${dialectAt}`)
-const personAt = full.indexOf('【换人档位 · A3】')
-check('换人骨架在 NSFW 之前（先锁脸再降档会固定措辞，规范禁止）', personAt < nsfwAt, `${personAt} < ${nsfwAt}`)
+// ============================================================ 六、Δ 与参考图编号（2026-11-16 新增的核心）
 
-// ============================================================ 「参考图 2」必须绝迹
+console.log('\n—— Δ 与参考图分工 ——')
+const { buildDelta, referenceLabels, referencePlanText, referenceTableMatches, dimensionOf } = mod
 
-// 2026-11-08 老板拍板：图生文的参考图不再带进文生图，同时删掉「生图时带原图」开关。
-// 生图阶段从此只有一张参考图（他自己贴的目标人脸图），提示词里出现「参考图 2」
-// 就是让模型去找一张不存在的图。把档位组合穷举一遍，任何一组都不许出现这个词。
+/** 需求 §3.5 / §6.5 的七种组合。 */
+const planCases = [
+  { name: 'A1 + B1', options: { person: 'A1', clothing: 'B1' }, expect: [['face', '面部']] },
+  { name: 'A2 + C1', options: { person: 'A2', pose: 'C1' }, expect: [['face', '人物']] },
+  { name: 'A3', options: { person: 'A3' }, expect: [['face', '人物']] },
+  { name: 'A2 + C2', options: { person: 'A2', pose: 'C2' }, expect: [['face', '人物'], ['pose', '姿态']] },
+  { name: 'B2（不换人）', options: { person: 'none', clothing: 'B2' }, expect: [['clothing', '服装']] },
+  { name: 'A1 + B2', options: { person: 'A1', clothing: 'B2' }, expect: [['face', '面部'], ['clothing', '服装']] },
+  {
+    name: 'A2 + C2 + B2',
+    options: { person: 'A2', pose: 'C2', clothing: 'B2' },
+    expect: [['face', '人物'], ['clothing', '服装'], ['pose', '姿态']],
+  },
+]
+for (const item of planCases) {
+  const delta = buildDelta(item.options)
+  const actual = delta.referencePlan.map((entry) => [entry.role, entry.label])
+  const indexesOk = delta.referencePlan.every((entry, index) => entry.index === index + 1)
+  check(
+    `分工表：${item.name} → ${item.expect.map(([role, label]) => `${label}(${role})`).join(' + ')}`,
+    JSON.stringify(actual) === JSON.stringify(item.expect) && indexesOk,
+    JSON.stringify(actual),
+  )
+}
+
+const a2Plan = buildDelta({ person: 'A2' })
+check('A2 的人物图要求全身（needFullBody）', a2Plan.referencePlan[0].needFullBody === true)
+const a1Plan = buildDelta({ person: 'A1' })
+check('A1 的面部图不要求全身', a1Plan.referencePlan[0].needFullBody === false)
+
+/** 分工表编号必须与 Δ 完全一致（断言 5）。 */
+const tableProblems = CASES.filter((item) => {
+  const bundle = bundles.find((entry) => entry.item.name === item.name)?.bundle
+  if (bundle === undefined) return true
+  const shown = bundle.layers.find((layer) => layer.id === 'L1')?.body ?? ''
+  return !referenceTableMatches(bundle.delta, shown)
+})
+check(`分工表编号与 Δ 一致（${CASES.length} 组）`, tableProblems.length === 0, tableProblems.map((item) => item.name).join(','))
+
+/** 生图槽标签必须能在分工表里逐字找到（断言 6）。 */
+const labelProblems = []
+for (const { item, bundle } of bundles) {
+  const table = referencePlanText(bundle.delta).join('\n')
+  for (const label of referenceLabels(bundle.delta)) {
+    // `1 面部` → 分工表里必须有「参考图 1 = 面部图」这种对应
+    const [index, name] = label.split(' ')
+    if (!table.includes(`参考图 ${index} = `) || !table.includes(name)) {
+      labelProblems.push(`${item.name}: ${label}`)
+    }
+  }
+}
+check('生图槽标签与分工表一致（断言 6）', labelProblems.length === 0, labelProblems.join('；'))
+
+/** REPLACE 维度必须在 L2 里有「不许写具体内容」的禁令（断言 3）。 */
+const replaceProblems = []
+for (const { item, bundle } of bundles) {
+  const l2Body = bundle.layers.find((layer) => layer.id === 'L2')?.body ?? ''
+  const face = dimensionOf(bundle.delta, 'face')
+  if (face?.mark === 'REPLACE' && !(l2Body.includes('删掉 1.1 里全部五官描述') || l2Body.includes('五官改锁脸句'))) replaceProblems.push(`${item.name}: 面部`)
+  const clothing = dimensionOf(bundle.delta, 'clothing')
+  if (clothing?.mark === 'REPLACE' && !l2Body.includes('不要写原图那件衣服')) replaceProblems.push(`${item.name}: 服装`)
+  const pose = dimensionOf(bundle.delta, 'pose')
+  if (pose?.mark === 'REPLACE' && !l2Body.includes('不要写原图姿态')) replaceProblems.push(`${item.name}: 姿态`)
+}
+check('REPLACE 维度都带「不许描述原图内容」的禁令（断言 3）', replaceProblems.length === 0, replaceProblems.join('；'))
+
+/** KEEP 维度不许出现归属句（否则模型会以为那项也要从图里取）。 */
+const keepProblems = []
+for (const { item, bundle } of bundles) {
+  const clothing = dimensionOf(bundle.delta, 'clothing')
+  const l2Body = bundle.layers.find((layer) => layer.id === 'L2')?.body ?? ''
+  if (clothing?.mark === 'KEEP' && l2Body.includes('服装：款式、面料、图案与配色取自')) {
+    keepProblems.push(item.name)
+  }
+}
+check('KEEP 的服装维度不写归属句', keepProblems.length === 0, keepProblems.join(','))
+
+console.log('\n—— 全组合穷举（口径一致性）——')
+/** 4 人 × 3 衣 × 3 姿态 × 3 重绘 × 4 NSFW × 3 方言 = 1296 组。 */
 const combos = []
 for (const person of ['none', 'A1', 'A2', 'A3'])
   for (const clothing of ['B1', 'B2', 'B3'])
@@ -243,165 +382,250 @@ for (const person of ['none', 'A1', 'A2', 'A3'])
           for (const dialect of ['gpt', 'gemini', 'qwen'])
             combos.push({ person, clothing, pose, redraw, nsfw, dialect, clothingText: '米白细针织圆领', poseText: '重心落左脚' })
 
-const leaking = combos.filter((options) => build(options).includes('参考图 2'))
-check(`全组合（${combos.length} 组）都不出现「参考图 2」`, leaking.length === 0, `${leaking.length} 组泄漏，例：${JSON.stringify(leaking[0])}`)
+/** 已删除的概念不许复活（穷举扫）。 */
+const deadPhrases = ['即本图', '按 B1 口径处理', '随本消息附上的', '【多图分工】', '【态 1', '【态 2', '态 1 / 态 2', '服饰参考图', '姿态参考图']
+for (const phrase of deadPhrases) {
+  const hits = combos.filter((options) => build(options).includes(phrase))
+  check(`全组合（${combos.length} 组）不出现已删概念「${phrase}」`, hits.length === 0, `${hits.length} 组，例：${JSON.stringify(hits[0])}`)
+}
 
-// 2026-11-16：把「即本图」这个错误归属也纳入穷举 —— 它是 B2/C2 失效的真正原因，
-// 一旦被谁又写回来，这里当场红。
-const stale = combos.filter((options) => build(options).includes('即本图'))
-check(`全组合（${combos.length} 组）都不出现「即本图」`, stale.length === 0, `${stale.length} 组残留，例：${JSON.stringify(stale[0])}`)
-
-// 两态穷举：给了服饰图 / 姿态图时，提示词里不得再出现对应的「参考图 1」归属句，
-// 且必须出现多图分工段；没给时反过来。三层组合 × 有无图，覆盖到即可。
-const twoStateCombos = []
-for (const person of ['none', 'A1', 'A2', 'A3'])
-  for (const clothing of ['B1', 'B2', 'B3'])
-    for (const pose of ['C1', 'C2', 'C3'])
-      for (const clothingRef of [false, true])
-        for (const poseRef of [false, true])
-          twoStateCombos.push({ person, clothing, pose, clothingRef, poseRef, dialect: 'gpt' })
-
-const visionLeaks = twoStateCombos.filter((options) => {
+/** 编号连续性：任何组合里出现的「参考图 N」都必须 ≤ 该组合的参考图张数。 */
+const badIndexes = combos.filter((options) => {
+  const delta = buildDelta(options)
+  const count = delta.referencePlan.length
   const text = build(options)
-  // 只有 B2 且真的带图才算「应该文字化」
-  if (options.clothing === 'B2' && options.clothingRef && text.includes('服装：款式、面料、图案与配色**取自参考图 1**')) return true
-  // A2+C2 或 A3 且带姿态图 → 不该再写归属「参考图 1」的姿态句
-  const poseFollows = options.person === 'A3' || (options.person === 'A2' && options.pose === 'C2')
-  if (poseFollows && options.poseRef && text.includes('姿态：整体姿态、身体重心、四肢角度与手部动作**取自参考图 1**')) return true
-  // 带了图却没出现多图分工段
-  if ((options.clothing === 'B2' && options.clothingRef) || (poseFollows && options.poseRef)) {
-    if (!text.includes('【多图分工】')) return true
-  }
-  // 没带图却出现多图分工段
-  if (!(options.clothing === 'B2' && options.clothingRef) && !(poseFollows && options.poseRef) && text.includes('【多图分工】')) return true
-  return false
+  const used = [...text.matchAll(/取自参考图\s*(\d)/g)].map((match) => Number(match[1]))
+  return used.some((value) => value > Math.max(count, 1)) || (count === 0 && used.length > 0)
 })
-check(`两态全组合（${twoStateCombos.length} 组）口径一致`, visionLeaks.length === 0, `${visionLeaks.length} 组不一致，例：${JSON.stringify(visionLeaks[0])}`)
+check('全组合：提示词里的参考图编号不超过分工表张数', badIndexes.length === 0, `${badIndexes.length} 组，例：${JSON.stringify(badIndexes[0])}`)
 
-// 老板 2026-11-16 第二版口径：B2 选了但反推时没给服饰图 = **正常路径**（生图时他贴），
-// 任何组合都不许再出现旧实现那条「用户未确认…按 B1 口径处理」的降级句。
-const downgraded = combos.filter((options) => build(options).includes('按 B1 口径处理'))
-check(`全组合（${combos.length} 组）都不把 B2 降级成「按原图服装」`, downgraded.length === 0, `${downgraded.length} 组降级，例：${JSON.stringify(downgraded[0])}`)
+/** 复刻模式（不换人 + B1 + 姿态原图）绝不出现「参考图 N」的实际归属句。 */
+const copyLeaks = combos.filter((options) => {
+  const delta = buildDelta(options)
+  if (delta.mode !== 'copy') return false
+  // 禁令句本身会写「不要出现「参考图 N」」，去掉那些行再看是否还有真的归属句。
+  const lines = build(options)
+    .split('\n')
+    .filter((line) => !line.includes('不写') && !line.includes('不要出现') && !line.includes('不出现'))
+  return lines.some((line) => /取自参考图|参考图\s*\d\s*[=（]/.test(line))
+})
+check('全组合：复刻模式不出现「参考图 N」', copyLeaks.length === 0, `${copyLeaks.length} 组，例：${JSON.stringify(copyLeaks[0])}`)
 
-// ============================================================ 技能：可配置 + 动态扫描（2026-11-16）
-//
-// 老板要求「技能升级不该改代码」：这里在临时目录里造一份带 3 个文件的技能，
-// 用 setSkillDirOverrideForTests 指过去，断言 buildSystem 真把它们全读进来；
-// 再断言技能缺失时不抛错（反推仍能跑，只是质量退化）。
+/** 锁定与替换冲突时自动撤下（需求 FR-2.3）。 */
+const b2Locks = build({ person: 'A1', clothing: 'B2', locks: ['构图', '服装'] })
+contains(b2Locks, '自动撤下', 'B2 + 锁服装：自动撤下并说明原因')
+lacks(b2Locks, '「服装」必须原样保留', 'B2 + 锁服装：不再要求锁原图服装')
+const a3Locks = build({ person: 'A3', locks: ['构图', '姿态'] })
+contains(a3Locks, 'A3 的姿态由档位自带', 'A3 + 锁姿态：说明原因')
+const a2c2Locks = build({ person: 'A2', pose: 'C2', locks: ['构图', '姿态'] })
+contains(a2c2Locks, 'C2 的姿态取自参考图', 'A2+C2 + 锁姿态：说明原因')
+
+// ============================================================ 七、L3 冲突裁决
+
+console.log('\n—— L3 冲突裁决 ——')
+const { SKILL_OVERRIDE_RULES, ALWAYS_OVERRIDDEN, overridesFor } = mod
+const kinds = new Set(SKILL_OVERRIDE_RULES.map((rule) => rule.kind))
+for (const kind of ['quantify', 'subject', 'segment', 'tooling', 'heading', 'copy-language']) {
+  check(`覆盖登记表含「${kind}」类冲突（需求 FR-5 L3 五类 + 复刻语言）`, kinds.has(kind))
+}
+check(`恒定吊销 ${ALWAYS_OVERRIDDEN.length} 条（量化 / 段号 / 工具 / 标题）`, ALWAYS_OVERRIDDEN.length === 4, String(ALWAYS_OVERRIDDEN.length))
+
+const l3Body = bundles[0].bundle.layers.find((layer) => layer.id === 'L3').body
+const missingOverrides = ALWAYS_OVERRIDDEN.filter((rule) => !l3Body.includes(rule.skillEntry.slice(0, 12)))
+check('L3 正文逐条点名恒定吊销项', missingOverrides.length === 0, missingOverrides.map((rule) => rule.skillEntry).join('；'))
+
+const copyOverrides = overridesFor('copy', [])
+check('复刻模式不吊销「复刻语言」（它就是要复刻）', !copyOverrides.some((item) => item.skillEntry.includes('复刻语言')))
+const replaceOverrides = overridesFor('replace', [{ dimension: 'face', mark: 'REPLACE' }])
+check('替换模式吊销「复刻语言」', replaceOverrides.some((item) => item.skillEntry.includes('复刻语言')))
+check('面部 REPLACE 时吊销 1-Subject 面部小节', replaceOverrides.some((item) => item.skillEntry.includes('面部小节')))
+
+// ============================================================ 八、L2b 卡片库（去掉 why，压到 1600 内）
+
+console.log('\n—— L2b 卡片库 ——')
+const cardsLayer = bundles[0].bundle.layers.find((layer) => layer.id === 'L2b')
+check('卡片库层存在且非空', cardsLayer !== undefined && cardsLayer.body.length > 0)
+check(`卡片库 ≤ 1600 字符（实测 ${cardsLayer?.chars}）`, (cardsLayer?.chars ?? 0) <= 1600, String(cardsLayer?.chars))
+const catalog = JSON.parse(readFileSync(path.join(root, 'data', 'suggestion-cards.json'), 'utf8'))
+const allCards = catalog.flatMap((group) => group.cards)
+const missingIds = allCards.filter((card) => !(cardsLayer?.body ?? '').includes(card.id))
+check(`卡片库含全部 ${allCards.length} 张卡的 id`, missingIds.length === 0, missingIds.slice(0, 3).map((card) => card.id).join(','))
+const whyLeak = allCards.filter((card) => card.why.length > 8 && (cardsLayer?.body ?? '').includes(card.why))
+check('卡片库不带 why（瘦身）', whyLeak.length === 0, whyLeak.slice(0, 2).map((card) => card.id).join(','))
+
+// ============================================================ 九、L5 输出协议
+
+console.log('\n—— L5 输出协议 ——')
+const l5 = bundles[0].bundle.layers.find((layer) => layer.id === 'L5').body
+contains(l5, '类型：<大类 · 细类>', 'L5：类型行')
+contains(l5, '卡片：<从卡片库里挑 2-4 个 id', 'L5：卡片行')
+for (const heading of ['# 0 - 任务目标', '# 1 - 主体', '# 2 - 风格', '# 3 - 镜头与构图', '# 4 - 场景元素与环境', '# 5 - 场景光照与影调', '# 6 - 约束条件']) {
+  contains(l5, heading, `L5：${heading} 标题`)
+}
+const qwenL5 = (await compose({ person: 'none', dialect: 'qwen' })).layers.find((layer) => layer.id === 'L5').body
+contains(qwenL5, '目标模型是 Qwen Image', 'L5：目标模型行随方言变化')
+
+// ============================================================ 十、spec 单一事实源（NFR-4）
+
+console.log('\n—— spec 单一事实源 ——')
+const {
+  SPEC_OPTIONS, SPEC_GROUPS, PERSON_IDS, CLOTHING_IDS, POSE_IDS, REDRAW_IDS,
+  LOCK_STRENGTH_IDS, NSFW_IDS, DIALECT_IDS,
+} = mod
+
+const missingFragment = SPEC_OPTIONS.filter((option) => option.group !== 'nsfw' && option.fragment.trim() === '')
+check('每档都有 fragment（NSFW「不处理」除外）', missingFragment.length === 0, missingFragment.map((option) => `${option.group}:${option.id}`).join(','))
+const badNotes = SPEC_OPTIONS.filter((option) => option.note.where.trim() === '' || option.note.change.trim() === '' || option.note.effect.trim() === '')
+check('每档都有完整 note（where / change / effect）', badNotes.length === 0, badNotes.map((option) => `${option.group}:${option.id}`).join(','))
+const badLabels = SPEC_OPTIONS.filter((option) => option.label.trim() === '' || option.hint.trim() === '')
+check('每档都有 label 与 hint', badLabels.length === 0, badLabels.map((option) => `${option.group}:${option.id}`).join(','))
+const badSegments = SPEC_OPTIONS.filter((option) => option.segment.some((value) => value < 0 || value > 6))
+check('每档的 segment 都落在 0–6', badSegments.length === 0, badSegments.map((option) => `${option.group}:${option.id}`).join(','))
+const badMarks = SPEC_OPTIONS.filter((option) => !['KEEP', 'REPLACE', 'FREE', 'MIXED'].includes(option.mark))
+check('每档的 mark 合法', badMarks.length === 0, badMarks.map((option) => `${option.group}:${option.id}`).join(','))
+
+/** 界面按钮文字不许过长（紧凑度是老板一直在提的）。 */
+const longLabels = SPEC_OPTIONS.filter((option) => option.label.length > 12)
+check('每档 label ≤ 12 字', longLabels.length === 0, longLabels.map((option) => option.label).join(','))
+const longHints = SPEC_OPTIONS.filter((option) => option.hint.length > 70)
+check('每档 hint ≤ 70 字', longHints.length === 0, longHints.map((option) => option.id).join(','))
+
+/** 枚举白名单与档位表一致（持久化用的是这些数组）。 */
+const enumPairs = [
+  ['person', PERSON_IDS], ['clothing', CLOTHING_IDS], ['pose', POSE_IDS], ['redraw', REDRAW_IDS],
+  ['lockStrength', LOCK_STRENGTH_IDS], ['nsfw', NSFW_IDS], ['dialect', DIALECT_IDS],
+]
+for (const [group, ids] of enumPairs) {
+  const declared = SPEC_OPTIONS.filter((option) => option.group === group).map((option) => option.id)
+  check(`枚举：${group} 的 id 与档位表一致（${ids.length} 个）`, JSON.stringify(ids) === JSON.stringify(declared), JSON.stringify(ids))
+}
+
+/** 依赖与互斥声明（需求 FR-2.3）。 */
+const c2Option = SPEC_OPTIONS.find((option) => option.group === 'pose' && option.id === 'C2')
+check('C2 声明「需要 person=A2」', (c2Option?.requires ?? []).includes('person=A2'), JSON.stringify(c2Option?.requires))
+const c3Option = SPEC_OPTIONS.find((option) => option.group === 'pose' && option.id === 'C3')
+check('C3 声明「需要 person=A2」', (c3Option?.requires ?? []).includes('person=A2'), JSON.stringify(c3Option?.requires))
+const b3Option = SPEC_OPTIONS.find((option) => option.group === 'clothing' && option.id === 'B3')
+check('B3 声明「需要 clothingText」', (b3Option?.requires ?? []).includes('clothingText'), JSON.stringify(b3Option?.requires))
+const a3Option = SPEC_OPTIONS.find((option) => option.group === 'person' && option.id === 'A3')
+check('A3 声明与 C 组互斥', (a3Option?.conflicts ?? []).length === 3, JSON.stringify(a3Option?.conflicts))
+const optionalGroups = new Set(['locks', 'nsfw', 'cards', 'text'])
+check('分组都有默认档位（可选组除外：锁 / NSFW / 卡片 / 自填）', SPEC_GROUPS.filter((group) => !optionalGroups.has(group.group)).every((group) => group.defaultId !== ''))
+
+/** 高级分组：老板 2026-11-16 拍板「锁脸强度 + 锁定维度收进高级」。 */
+const advanced = SPEC_GROUPS.filter((group) => group.advanced).map((group) => group.group).sort()
+check('高级分组 = 锁脸强度 + 锁定维度', JSON.stringify(advanced) === JSON.stringify(['lockStrength', 'locks']), JSON.stringify(advanced))
+
+// ============================================================ 十一、参数说明（界面文案与档位表同源）
+
+console.log('\n—— 参数说明 ——')
+const notesSource = readFileSync(path.join(root, 'src', 'shared', 'param-notes.ts'), 'utf8')
+const noteEntryPattern =
+  /\{\s*group: '([^']+)', id: '([^']+)', label: '([^']+)', where: '([^']+)',\s*change: '([^']+)', effect: '([^']+)',?\s*\}/g
+const noteEntries = [...notesSource.matchAll(noteEntryPattern)].map((match) => ({
+  group: match[1], id: match[2], label: match[3], where: match[4], change: match[5], effect: match[6],
+}))
+check(`解析到参数说明 ${noteEntries.length} 条`, noteEntries.length > 0)
+
+/** 说明里的分组名 → spec 的分组名（历史命名差异只有这两处）。 */
+const GROUP_ALIAS = { lock: 'lockStrength', extra: 'text' }
+/** 说明的 key → 档位表 key（`extra:*` 对应 spec 里的 `text:extra`）。 */
+function specKeyOf(entry) {
+  if (entry.group === 'extra' && entry.id === '*') return 'text:extra'
+  return `${GROUP_ALIAS[entry.group] ?? entry.group}:${entry.id}`
+}
+const noteIndex = new Set(noteEntries.map((entry) => specKeyOf(entry)))
+const specIndex = new Set(SPEC_OPTIONS.map((option) => `${option.group}:${option.id}`))
+const orphanNotes = [...noteIndex].filter((key) => !specIndex.has(key))
+check('每条说明都能在档位表里找到对应档位（没有孤儿文案）', orphanNotes.length === 0, orphanNotes.join(','))
+
+/** 反向：每个界面档位都要有说明（NSFW「不处理」不解释）。 */
+const missingNotes = SPEC_OPTIONS
+  .filter((option) => !(option.group === 'nsfw' && option.id === ''))
+  .filter((option) => option.group !== 'text' || option.id === 'extra')
+  .filter((option) => !noteIndex.has(`${option.group}:${option.id}`))
+check('每个界面档位都有参数说明', missingNotes.length === 0, missingNotes.map((option) => `${option.group}:${option.id}`).join(','))
+
+const segmentNumbers = [...notesSource.matchAll(/第([0-9+\s]+)段/g)]
+  .flatMap((match) => [...match[1].matchAll(/[0-9]+/g)].map((item) => Number(item[0])))
+const badSegmentsInNotes = segmentNumbers.filter((value) => value < 0 || value > 6)
+check('说明里的段号都在 0–6', badSegmentsInNotes.length === 0, `越界 ${badSegmentsInNotes.join(',')}`)
+const tooLong = noteEntries.filter((entry) => entry.change.length > 40 || entry.effect.length > 40)
+check('说明每条 change / effect ≤ 40 字', tooLong.length === 0, tooLong.map((entry) => entry.label).join(','))
+
+/** 措辞交叉校验：说明说「改了这个」，L2 里就必须真有对应说法。 */
+const noteChange = (group, id) => noteEntries.find((entry) => entry.group === group && entry.id === id)?.change ?? ''
+const crossChecks = [
+  ['A2 说明提到身形', build({ person: 'A2' }), '身形', noteChange('person', 'A2')],
+  ['中锁脸说明提到发际线', build({ person: 'A1', lockStrength: 'medium' }), '发际线', noteChange('lock', 'medium')],
+  ['B2 说明提到取自参考图', build({ person: 'A2', clothing: 'B2' }), '取自参考图', noteChange('clothing', 'B2')],
+  ['C3 说明提到重心', build({ person: 'A2', pose: 'C3', poseText: '重心落左脚' }), '重心', noteChange('pose', 'C3')],
+  ['D1 说明提到维持原样', build({ person: 'none', redraw: 'D1' }), '维持原样', noteChange('redraw', 'D1')],
+  ['L2 说明提到压缩比例', build({ person: 'none', nsfw: 'L2' }), '压缩 40–60%', noteChange('nsfw', 'L2')],
+]
+for (const [name, system, needle, noteText] of crossChecks) {
+  check(name, system.includes(needle) && noteText.includes(needle), `规则含=${system.includes(needle)} 说明含=${noteText.includes(needle)}`)
+}
+
+// ============================================================ 十二、技能：可配置 / 可裁 / 状态可见
+
+console.log('\n—— 技能加载与裁剪 ——')
 const skillRoot = await mkdtemp(path.join(tmpdir(), 'dsh-skill-check-'))
 await mkdir(path.join(skillRoot, 'references'), { recursive: true })
-await writeFile(path.join(skillRoot, 'SKILL.md'), '# 测试技能\n技能正文标记-SKILL\n', 'utf8')
+await writeFile(
+  path.join(skillRoot, 'SKILL.md'),
+  '---\nname: fixture-skill\ndescription: 自检夹具\n---\n\n# 测试技能\n\n## 用途\n\n技能正文标记-SKILL\n\n## 工作流程\n\n### 步骤 1：读图\n\n流程标记-WORKFLOW\n\n## 参考文件\n\n- references/prompt-template.md\n',
+  'utf8',
+)
 await writeFile(path.join(skillRoot, 'references', 'prompt-template.md'), '模板标记-TEMPLATE\n', 'utf8')
 await writeFile(path.join(skillRoot, 'references', 'image-type-taxonomy.md'), '分类标记-TAXONOMY\n', 'utf8')
 // 技能升级新增的参考文件：写死文件名的旧实现读不到它，这里必须能读到。
 await writeFile(path.join(skillRoot, 'references', 'added-later.md'), '后加文件标记-ADDED\n', 'utf8')
 
 mod.setSkillDirOverrideForTests(skillRoot)
-const withSkill = await mod.buildSystem({ person: 'none', dialect: 'gpt' })
-contains(withSkill, '技能正文标记-SKILL', '技能：SKILL.md 进了 system')
-contains(withSkill, '模板标记-TEMPLATE', '技能：references/prompt-template.md 进了 system')
-contains(withSkill, '后加文件标记-ADDED', '技能：references 里新增的文件自动进了 system（不写死文件名）')
-const statusOk = await mod.skillStatus()
-check('技能状态：ready 且列出 4 个文件', statusOk.ready === true && statusOk.files.length === 4, `ready=${statusOk.ready} files=${statusOk.files.length}`)
-check('技能状态：来源标记为 test 覆盖', statusOk.source === 'test', String(statusOk.source))
+const withSkill = await compose({ person: 'none', dialect: 'gpt' })
+contains(withSkill.text, '技能正文标记-SKILL', '技能：SKILL.md 进了 L4')
+contains(withSkill.text, '模板标记-TEMPLATE', '技能：references/prompt-template.md 进了 L4')
+contains(withSkill.text, '后加文件标记-ADDED', '技能：references 里新增的文件自动生效（不写死文件名）')
+lacks(withSkill.text, '流程标记-WORKFLOW', '技能：默认裁掉「工作流程」一节')
+lacks(withSkill.text, 'agent_created', '技能：frontmatter 被剥掉（省 282 字符）')
+contains(withSkill.text, mod.SKILL_PREAMBLE, 'L4：固定前置声明逐字出现')
+check('技能状态：ready 且列出 4 个文件', (await mod.skillStatus()).files.length === 4, JSON.stringify((await mod.skillStatus()).files.map((f) => f.name)))
 
+/** 不裁剪时全文进 system（配置留空 = 全文加载）。 */
+const noDrop = await mod.loadSkillForPrompt([])
+check('裁章节清单留空 = 全文加载', noDrop.text.includes('流程标记-WORKFLOW'), String(noDrop.chars))
+
+/** 裁剪按标题匹配，不写成行号：章节顺序变了照样裁得对。 */
+const reordered = '# 测试\n\n## 工作流程\n\n要被裁掉的内容\n\n## 结构\n\n要保留的内容\n'
+const dropped = mod.dropSection(reordered, '工作流程')
+check('裁剪按章节标题匹配', !dropped.text.includes('要被裁掉的内容') && dropped.text.includes('要保留的内容'), JSON.stringify(dropped))
+check('裁剪返回被裁字符数（用于排查）', dropped.chars > 0, String(dropped.chars))
+check('frontmatter 剥离只吃开头那一段', mod.stripFrontmatter('---\na: 1\n---\n正文').trim() === '正文')
+
+/** 技能缺失：不抛错、仍产出、L4 明说没有背景。 */
 mod.setSkillDirOverrideForTests(path.join(skillRoot, 'not-exist'))
-const withMissing = await mod.buildSystem({ person: 'none', dialect: 'gpt' })
-check('技能缺失：不抛错，system 仍然产出', withMissing.includes('【本次口径】'), String(withMissing.length))
-const statusMissing = await mod.skillStatus()
-check('技能缺失：状态如实报 not ready', statusMissing.ready === false, String(statusMissing.ready))
-mod.setSkillDirOverrideForTests(undefined)
+const withMissing = await compose({ person: 'none', dialect: 'gpt' })
+check('技能缺失：不抛错且 system 仍产出', withMissing.text.includes('【L4 技能背景】'), String(withMissing.text.length))
+contains(withMissing.text, '技能未加载', '技能缺失：L4 明说没有写作背景')
+check('技能缺失：状态如实报 not ready', (await mod.skillStatus()).ready === false)
+
 await rm(skillRoot, { recursive: true, force: true })
 
-// ============================================================ 参数说明自检（2026-11-16 截图 ②）
-//
-// 界面新增的「参数影响」说明是对 rules.ts 的人话翻译。它的失败方式是静默的：
-//   1. 漏了某个档位 —— 老板选了却发现没有解释；
-//   2. 段号/措辞写错 —— 说明说「第 6 段」，实际规则写在第 1 段，比没有更糟。
-// 这里离线断言：每个界面档位都有说明、段号落在输出协议的 0–6、关键措辞与
-// instructionsOf() 对得上。
-
-const notesSource = readFileSync(path.join(root, 'src', 'shared', 'param-notes.ts'), 'utf8')
-const persistSource = readFileSync(path.join(root, 'src', 'reverse', 'persist.ts'), 'utf8')
-const paneSource = readFileSync(path.join(root, 'src', 'client', 'ReversePane.tsx'), 'utf8')
-
-/** 从 `oneOf(source.field, ['a', 'b'])` 里抓枚举值（界面档位以 persist 的收敛表为准）。 */
-function enumOf(field, source) {
-  const match = new RegExp(`${field}:\\s*oneOf\\([^[]*\\[([^\\]]+)\\]`).exec(source)
-  return match === null ? [] : [...match[1].matchAll(/'([^']+)'/g)].map((item) => item[1])
-}
-
-/** 从 `const NAME = [ ... ] as const` 里抓 `id: 'x'`。 */
-function idsOf(constName, source) {
-  const match = new RegExp(`const ${constName} = \\[([\\s\\S]*?)\\] as const`).exec(source)
-  return match === null ? [] : [...match[1].matchAll(/id: '([^']+)'/g)].map((item) => item[1])
-}
-
-const noteEntryPattern =
-  /\{\s*group: '([^']+)', id: '([^']+)', label: '([^']+)', where: '([^']+)',\s*change: '([^']+)', effect: '([^']+)',?\s*\}/g
-const noteEntries = [...notesSource.matchAll(noteEntryPattern)].map((match) => ({
-  group: match[1], id: match[2], label: match[3], where: match[4], change: match[5], effect: match[6],
-}))
-check(`参数说明：解析到全部条目（${noteEntries.length} 条）`, noteEntries.length > 0)
-
-const noteIndex = new Set(noteEntries.map((entry) => `${entry.group}:${entry.id}`))
-
-/** 断言某组里每个界面档位都有说明。 */
-function notesCover(group, ids, name) {
-  const missing = ids.filter((id) => !noteIndex.has(`${group}:${id}`))
-  check(`${name ?? group}：${ids.length} 档都有说明`, ids.length > 0 && missing.length === 0, missing.join(','))
-}
-
-notesCover('person', enumOf('person', persistSource), '参数说明·换人')
-notesCover('lock', enumOf('lockStrength', persistSource), '参数说明·锁脸')
-notesCover('clothing', enumOf('clothing', persistSource), '参数说明·服装')
-notesCover('pose', enumOf('pose', persistSource), '参数说明·姿态')
-notesCover('redraw', enumOf('redraw', persistSource), '参数说明·重绘')
-notesCover('nsfw', idsOf('NSFW_TIERS', paneSource).filter((id) => id !== ''), '参数说明·NSFW（不含「不处理」）')
-notesCover('dialect', idsOf('DIALECTS', paneSource), '参数说明·方言')
-notesCover('cards', ['*'], '参数说明·建议卡')
-notesCover('extra', ['*'], '参数说明·追加要求')
-
-// 六个锁定维度（顺序即界面顺序，以 persist.ts 的 LOCK_DIMENSIONS 为准）
-const lockDimensionMatch = /export const LOCK_DIMENSIONS[^=]*=\s*\[([^\]]+)\]/.exec(persistSource)
-const lockDimensions = lockDimensionMatch === null
-  ? []
-  : [...lockDimensionMatch[1].matchAll(/'([^']+)'/g)].map((item) => item[1])
-check('参数说明·锁定：读得到 6 个维度', lockDimensions.length === 6, lockDimensions.join(','))
-notesCover('locks', lockDimensions, '参数说明·锁定')
-
-// 段号：说明里的「第 N 段」必须落在输出协议 0–6 里（0 任务目标 … 6 约束条件）
-const segmentNumbers = [...notesSource.matchAll(/第([0-9+\s]+)段/g)]
-  .flatMap((match) => [...match[1].matchAll(/[0-9]+/g)].map((item) => Number(item[0])))
-const badSegments = segmentNumbers.filter((value) => value < 0 || value > 6)
-check(
-  `参数说明：段号都在 0–6（出现 ${[...new Set(segmentNumbers)].sort((a, b) => a - b).join(',')}）`,
-  segmentNumbers.length > 0 && badSegments.length === 0,
-  `越界 ${badSegments.join(',')}`,
-)
-
-// 简明扼要（老板原话）：每条「怎么变 / 效果」都要能一行读完
-const tooLong = noteEntries.filter((entry) => entry.change.length > 40 || entry.effect.length > 40)
-check('参数说明：每条 change/effect ≤ 40 字', tooLong.length === 0, tooLong.map((entry) => entry.label).join(','))
-
-// 措辞与规则层对得上：说明里说「改了这个」，instructionsOf() 里就必须真有这句话
-const noteChange = (group, id) =>
-  noteEntries.find((entry) => entry.group === group && entry.id === id)?.change ?? ''
-const crossChecks = [
-  ['A2 说明提到身形', () => build({ person: 'A2', dialect: 'gpt' }), '身形', noteChange('person', 'A2')],
-  ['中锁脸说明提到发际线', () => build({ person: 'A1', lockStrength: 'medium', dialect: 'gpt' }), '发际线', noteChange('lock', 'medium')],
-  ['强锁脸说明提到禁止依据文字', () => build({ person: 'A1', lockStrength: 'strong', dialect: 'gpt' }), '禁止依据文字', noteChange('lock', 'strong')],
-  ['B2 说明提到取自参考图', () => build({ person: 'A2', clothing: 'B2', dialect: 'gpt' }), '取自参考图', noteChange('clothing', 'B2')],
-  ['B2 态2 说明提到写成文字', () => build({ person: 'A2', clothing: 'B2', clothingRef: true, dialect: 'gpt' }), '写成具体文字', noteChange('clothing', 'B2+ref')],
-  ['C2 态2 说明提到写成文字', () => build({ person: 'A2', pose: 'C2', poseRef: true, dialect: 'gpt' }), '写成具体文字', noteChange('pose', 'C2+ref')],
-  ['C3 说明提到重心', () => build({ person: 'A2', pose: 'C3', poseText: '重心落左脚', dialect: 'gpt' }), '重心', noteChange('pose', 'C3')],
-  ['D1 说明提到维持原样', () => build({ person: 'none', redraw: 'D1', dialect: 'gpt' }), '维持原样', noteChange('redraw', 'D1')],
-  ['L2 说明提到压缩比例', () => build({ person: 'none', nsfw: 'L2', dialect: 'gpt' }), '压缩 40–60%', noteChange('nsfw', 'L2')],
-  ['锁定说明提到必须原样保留', () => build({ person: 'none', locks: ['构图', '光线'], dialect: 'gpt' }), '必须原样保留', noteChange('locks', '构图')],
-]
-for (const [name, make, needle, noteText] of crossChecks) {
-  const system = make()
-  check(name, system.includes(needle) && noteText.includes(needle), `规则含=${system.includes(needle)} 说明含=${noteText.includes(needle)}`)
+/** 真技能：预算必须容得下（超了就说明裁剪规则跟不上技能升级）。 */
+mod.setSkillDirOverrideForTests(undefined)
+const realSkill = await mod.loadSkillForPrompt()
+if (realSkill.status.ready) {
+  const l4Chars = realSkill.chars + mod.SKILL_PREAMBLE.length + 2
+  check(
+    `真技能：裁剪后 L4 ${l4Chars} 字符 ≤ 预算 ${EXPECTED_BUDGETS.L4}`,
+    l4Chars <= EXPECTED_BUDGETS.L4,
+    `目录 ${realSkill.status.dir}`,
+  )
+  check('真技能：默认裁掉了「工作流程」', realSkill.dropped.some((item) => item.title.includes('工作流程')), JSON.stringify(realSkill.dropped))
+  console.log(`        真技能 ${realSkill.status.files.length} 文件 · 裁剪后 ${realSkill.chars} 字符（原 ${realSkill.status.totalBytes} 字节）`)
+} else {
+  console.log('        未装真技能（跳过真技能预算断言；缺失降级已在上面断言）')
 }
 
 // ============================================================ 汇总
