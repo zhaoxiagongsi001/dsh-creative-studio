@@ -555,8 +555,6 @@ export interface ReverseOptions {
   person?: 'none' | 'A1' | 'A2' | 'A3'
   /** 服装档位：`B1` 保留原图 / `B2` 跟参考图 / `B3` 自填。 */
   clothing?: 'B1' | 'B2' | 'B3'
-  /** B2 前提：用户确认目标人物图里能看清服装（不勾则宿主自动降 B1）。 */
-  clothingVisible?: boolean
   /** B3 自填描述（需含款式/颜色/面料/领型/下摆）。 */
   clothingText?: string
   /** 姿态档位：仅 `A2`/`A3` 有效。 */

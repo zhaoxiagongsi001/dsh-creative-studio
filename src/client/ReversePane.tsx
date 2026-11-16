@@ -85,14 +85,14 @@ const LOCK_STRENGTHS = [
 /** 服装档位（B1/B2/B3）。 */
 const CLOTHING_MODES = [
   { id: 'B1' as const, label: 'B1 保留原图', hint: '款式/领型/面料/图案完全按原图，不改颜色不加配饰（默认）' },
-  { id: 'B2' as const, label: 'B2 跟参考图', hint: '服装取自目标人物图；前提是那张图能看清服装' },
+  { id: 'B2' as const, label: 'B2 跟参考图', hint: '款式/面料/图案/配色取自参考图 1 = 生图时你贴的那张目标人物图；反推只写归属，不写原图那件衣服' },
   { id: 'B3' as const, label: 'B3 自填', hint: '手工描述：款式/颜色/面料/领型/下摆五项' },
 ]
 
-/** 姿态档位（仅 A2/A3）。 */
+/** 姿态档位（仅 A2；A3 的姿态由档位自带）。 */
 const POSE_MODES = [
   { id: 'C1' as const, label: 'C1 保持原图', hint: '姿态完全按原图，只换身材' },
-  { id: 'C2' as const, label: 'C2 跟参考图', hint: '姿态与肢体关系取自目标人物图' },
+  { id: 'C2' as const, label: 'C2 跟参考图', hint: '姿态/重心/四肢/手部取自参考图 1 = 生图时你贴的那张目标人物图；反推只写归属，不写原图姿态' },
   { id: 'C3' as const, label: 'C3 自填', hint: '手写姿态：重心 / 躯干朝向 / 双臂 / 视线' },
 ]
 
@@ -506,7 +506,7 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
     const touched: ParamNoteGroupId | undefined =
       key === 'person' ? 'person'
         : key === 'lockStrength' ? 'lock'
-          : key === 'clothing' || key === 'clothingVisible' || key === 'clothingText' ? 'clothing'
+          : key === 'clothing' || key === 'clothingText' ? 'clothing'
             : key === 'pose' || key === 'poseText' ? 'pose'
               : key === 'redraw' ? 'redraw'
                 : key === 'locks' ? 'locks'
@@ -977,7 +977,7 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
             )}
           </div>
 
-          {/* 服装三档 + B2 前提确认 + B3 自填 */}
+          {/* 服装三档（B2 之后按「生图贴参考图 / 反推先给服饰图」两态展开）+ B3 自填 */}
           <div className={styles.optRow}>
             <span className={styles.cl}>服装</span>
             {CLOTHING_MODES.map((mode) => (
@@ -991,31 +991,23 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
                 <i />{mode.label}
               </button>
             ))}
-            {options.clothing === 'B2' && (
-              <button
-                type="button"
-                className={`${styles.ck} ${options.clothingVisible === true ? styles.ckOn : ''}`}
-                title="B2 的前提：目标人物图里必须能看清服装；不勾则自动降为 B1"
-                onClick={() => setOpt('clothingVisible', options.clothingVisible !== true)}
-              >
-                <i />目标图能看清服装
-              </button>
-            )}
             {options.clothing === 'B3' && clothingProblem !== undefined && (
               <span className={styles.warnText}>{clothingProblem}</span>
             )}
           </div>
 
           {/*
-            B2 的两态（老板 2026-11-16）：
-            不传服饰图 → 提示词写「服装取自参考图 1」，生图时他自己贴目标人物图；
-            传了 → 反推模型当场看图，把款式/颜色/面料写成文字，生图不用再贴。
+            B2 的两态（老板 2026-11-16 定稿，这里是第二版）：
+            · 不传服饰图 = **正常路径**：提示词只写「服装取自参考图 1」，生图时他贴目标人物图。
+              没有「目标图能看清服装」这种前置勾选了 —— 旧实现不勾就把 B2 降回 B1（按原图服装），
+              等于又拿反推那张原图当参考，正是老板指出的错。
+            · 传了服饰图 = 态 2：反推模型当场看图，把款式/颜色/面料写成文字，生图不用再贴。
           */}
           {options.clothing === 'B2' && (
             <div className={styles.optRow}>
               <span className={`${styles.cl} ${styles.clWide}`}>服饰图</span>
               {clothingRef === '' ? (
-                <label className={styles.refAdd} title="可选。传了＝反推时就把衣物写成文字，生图不用再贴；不传＝提示词写「取自参考图 1」，生图时再贴目标人物图">
+                <label className={styles.refAdd} title="可选（不是必填）：不传＝提示词写「服装取自参考图 1」，生图时你贴目标人物图；传了＝反推时就把衣服写成文字，生图不用再贴">
                   <input
                     type="file"
                     accept="image/*"
@@ -1037,8 +1029,8 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
               )}
               <span className={styles.refTip}>
                 {clothingRef === ''
-                  ? '不传＝服装写「取自参考图 1」，生图时再贴'
-                  : '已传＝生图不用再贴服饰图'}
+                  ? '不传（默认）＝服装写明「取自参考图 1」，你生图时贴那张参考图'
+                  : '已传＝反推时把衣服写成文字，生图不用再贴服饰图'}
               </span>
             </div>
           )}
@@ -1126,8 +1118,8 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
               )}
               <span className={styles.refTip}>
                 {poseRef === ''
-                  ? '不传＝姿态写「取自参考图 1」，生图时再贴'
-                  : '已传＝生图不用再贴姿态图'}
+                  ? '不传（默认）＝姿态写明「取自参考图 1」，你生图时贴那张参考图'
+                  : '已传＝反推时把姿态写成文字，生图不用再贴姿态图'}
               </span>
             </div>
           )}

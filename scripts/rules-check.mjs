@@ -87,9 +87,12 @@ contains(b1, '款式、领型、袖型、下摆长度、面料与图案完全按
 // 老板原话：选「跟参考图」时，实际想去「生图时贴的那张目标人物图」里取服装；
 // 旧实现写成「参考图（即本图）」＝反推的那张原图，于是 B2 ≡ B1，选了等于没选。
 // 现在：没给服饰图 → 归属「参考图 1」；给了服饰图 → 反推时就把衣服写成文字。
-const b2Visible = build({ person: 'A1', clothing: 'B2', clothingVisible: true })
-contains(b2Visible, '款式、面料、图案与配色取自参考图 1', 'B2 态1：服装取自参考图 1（不是「即本图」）')
+const b2Visible = build({ person: 'A1', clothing: 'B2' })
+contains(b2Visible, '款式、面料、图案与配色**取自参考图 1**', 'B2 态1：服装取自参考图 1（不是「即本图」）')
+contains(b2Visible, '不要写原图那件衣服', 'B2 态1：明确禁止把原图衣服写成文字')
+contains(b2Visible, '【态 1 · 服装跟生图参考图】', 'B2 态1：给出「生图时才给参考图」的显式提醒')
 lacks(b2Visible, '即本图', 'B2 态1：不再出现「即本图」这个错误归属')
+lacks(b2Visible, '按 B1 口径处理', 'B2 态1：不再降级成「按原图服装」（旧实现不勾「目标图能看清服装」就降级）')
 lacks(b2Visible, '不取自参考图 1：① 服装款式、面料与图案', 'B2 态1：不取清单里的服装条已撤掉（否则自相矛盾）')
 lacks(b2Visible, '③ 原图的服装款式、背景与道具', 'B2 态1：A1 身份锁不再要求服装照原图')
 
@@ -97,14 +100,9 @@ const b2Vision = build({ person: 'A2', clothing: 'B2', clothingRef: true })
 contains(b2Vision, '随本消息附上的服饰参考图', 'B2 态2：要求看图把衣物写成文字')
 contains(b2Vision, '【多图分工】', 'B2 态2：多图分工段出现')
 contains(b2Vision, '款式 / 颜色 / 面料 / 领型 / 袖型 / 下摆 / 图案', 'B2 态2：明确只取衣物信息')
-lacks(b2Vision, '服装：款式、面料、图案与配色取自参考图 1', 'B2 态2：不再写归属「参考图 1」')
+lacks(b2Vision, '服装：款式、面料、图案与配色**取自参考图 1**', 'B2 态2：不再写归属「参考图 1」')
 lacks(b2Vision, '必须保留：身形比例取自参考图 1，服装款式与图案保持原图不变', 'B2 态2：A2 身份锁的服装句已改口')
 
-// 2026-11-08 老板拍板：「生图时带原图」开关删除，生图阶段不再有第二张图。
-// 因此**任何档位**的输出里都不许再出现「参考图 2」——这是删除该功能后唯一的硬约束，
-// 漏一处就等于让模型去找一张不存在的图。
-const b2Unknown = build({ person: 'A1', clothing: 'B2', clothingVisible: false })
-contains(b2Unknown, '用户未确认目标图中能看清服装，按 B1 口径处理', 'B2 无前提确认：自动降级 B1')
 
 const b3 = build({ person: 'A1', clothing: 'B3', clothingText: '米白细针织长袖圆领，下摆及髋' })
 contains(b3, '服装：米白细针织长袖圆领', 'B3：自填内容进指令')
@@ -118,15 +116,15 @@ const c1 = build({ person: 'A2', pose: 'C1' })
 contains(c1, '姿态：姿态、重心与四肢角度完全按原图', 'C1：保持原图')
 // 姿态 C2 两态：旧实现写「取自参考图（即本图）」＝ C1 的同义词；现在归属「参考图 1」。
 const c2 = build({ person: 'A2', pose: 'C2' })
-contains(c2, '姿态：整体姿态、身体重心、四肢角度与手部动作取自参考图 1', 'C2 态1：姿态取自参考图 1')
+contains(c2, '姿态：整体姿态、身体重心、四肢角度与手部动作**取自参考图 1**', 'C2 态1：姿态取自参考图 1')
 lacks(c2, '即本图', 'C2 态1：不再出现「即本图」')
 const c2Vision = build({ person: 'A2', pose: 'C2', poseRef: true })
 contains(c2Vision, '随本消息附上的姿态参考图', 'C2 态2：要求看图把姿态写成文字')
 contains(c2Vision, '【多图分工】', 'C2 态2：多图分工段出现')
-lacks(c2Vision, '姿态：整体姿态、身体重心、四肢角度与手部动作取自参考图 1', 'C2 态2：不再写归属「参考图 1」')
+lacks(c2Vision, '姿态：整体姿态、身体重心、四肢角度与手部动作**取自参考图 1**', 'C2 态2：不再写归属「参考图 1」')
 // A3 的天赋口径：姿态取自参考图 1（档位自带），给了姿态图则改按图写文字。
 const a3Pose = build({ person: 'A3', locks: ['构图', '光线', '姿态', '色调'] })
-contains(a3Pose, '姿态：整体姿态、身体重心、四肢角度与手部动作取自参考图 1', 'A3：姿态取自参考图 1')
+contains(a3Pose, '姿态：整体姿态、身体重心、四肢角度与手部动作**取自参考图 1**', 'A3：姿态取自参考图 1')
 contains(a3Pose, '已自动撤下：姿态', 'A3：默认锁里的「姿态」自动撤下（否则与档位口径对打）')
 lacks(a3Pose, '必须保留」：构图、光线、姿态、色调', 'A3：锁定清单里不再同时锁姿态')
 const a3Vision = build({ person: 'A3', poseRef: true })
@@ -243,7 +241,7 @@ for (const person of ['none', 'A1', 'A2', 'A3'])
       for (const redraw of ['D1', 'D2', 'D3'])
         for (const nsfw of ['', 'L1', 'L2', 'L3'])
           for (const dialect of ['gpt', 'gemini', 'qwen'])
-            combos.push({ person, clothing, pose, redraw, nsfw, dialect, clothingVisible: true, clothingText: '米白细针织圆领', poseText: '重心落左脚' })
+            combos.push({ person, clothing, pose, redraw, nsfw, dialect, clothingText: '米白细针织圆领', poseText: '重心落左脚' })
 
 const leaking = combos.filter((options) => build(options).includes('参考图 2'))
 check(`全组合（${combos.length} 组）都不出现「参考图 2」`, leaking.length === 0, `${leaking.length} 组泄漏，例：${JSON.stringify(leaking[0])}`)
@@ -261,15 +259,15 @@ for (const person of ['none', 'A1', 'A2', 'A3'])
     for (const pose of ['C1', 'C2', 'C3'])
       for (const clothingRef of [false, true])
         for (const poseRef of [false, true])
-          twoStateCombos.push({ person, clothing, pose, clothingRef, poseRef, clothingVisible: true, dialect: 'gpt' })
+          twoStateCombos.push({ person, clothing, pose, clothingRef, poseRef, dialect: 'gpt' })
 
 const visionLeaks = twoStateCombos.filter((options) => {
   const text = build(options)
   // 只有 B2 且真的带图才算「应该文字化」
-  if (options.clothing === 'B2' && options.clothingRef && text.includes('服装：款式、面料、图案与配色取自参考图 1')) return true
+  if (options.clothing === 'B2' && options.clothingRef && text.includes('服装：款式、面料、图案与配色**取自参考图 1**')) return true
   // A2+C2 或 A3 且带姿态图 → 不该再写归属「参考图 1」的姿态句
   const poseFollows = options.person === 'A3' || (options.person === 'A2' && options.pose === 'C2')
-  if (poseFollows && options.poseRef && text.includes('姿态：整体姿态、身体重心、四肢角度与手部动作取自参考图 1')) return true
+  if (poseFollows && options.poseRef && text.includes('姿态：整体姿态、身体重心、四肢角度与手部动作**取自参考图 1**')) return true
   // 带了图却没出现多图分工段
   if ((options.clothing === 'B2' && options.clothingRef) || (poseFollows && options.poseRef)) {
     if (!text.includes('【多图分工】')) return true
@@ -279,6 +277,11 @@ const visionLeaks = twoStateCombos.filter((options) => {
   return false
 })
 check(`两态全组合（${twoStateCombos.length} 组）口径一致`, visionLeaks.length === 0, `${visionLeaks.length} 组不一致，例：${JSON.stringify(visionLeaks[0])}`)
+
+// 老板 2026-11-16 第二版口径：B2 选了但反推时没给服饰图 = **正常路径**（生图时他贴），
+// 任何组合都不许再出现旧实现那条「用户未确认…按 B1 口径处理」的降级句。
+const downgraded = combos.filter((options) => build(options).includes('按 B1 口径处理'))
+check(`全组合（${combos.length} 组）都不把 B2 降级成「按原图服装」`, downgraded.length === 0, `${downgraded.length} 组降级，例：${JSON.stringify(downgraded[0])}`)
 
 // ============================================================ 技能：可配置 + 动态扫描（2026-11-16）
 //
@@ -388,7 +391,7 @@ const crossChecks = [
   ['A2 说明提到身形', () => build({ person: 'A2', dialect: 'gpt' }), '身形', noteChange('person', 'A2')],
   ['中锁脸说明提到发际线', () => build({ person: 'A1', lockStrength: 'medium', dialect: 'gpt' }), '发际线', noteChange('lock', 'medium')],
   ['强锁脸说明提到禁止依据文字', () => build({ person: 'A1', lockStrength: 'strong', dialect: 'gpt' }), '禁止依据文字', noteChange('lock', 'strong')],
-  ['B2 说明提到取自参考图', () => build({ person: 'A2', clothing: 'B2', clothingVisible: true, dialect: 'gpt' }), '取自参考图', noteChange('clothing', 'B2')],
+  ['B2 说明提到取自参考图', () => build({ person: 'A2', clothing: 'B2', dialect: 'gpt' }), '取自参考图', noteChange('clothing', 'B2')],
   ['B2 态2 说明提到写成文字', () => build({ person: 'A2', clothing: 'B2', clothingRef: true, dialect: 'gpt' }), '写成具体文字', noteChange('clothing', 'B2+ref')],
   ['C2 态2 说明提到写成文字', () => build({ person: 'A2', pose: 'C2', poseRef: true, dialect: 'gpt' }), '写成具体文字', noteChange('pose', 'C2+ref')],
   ['C3 说明提到重心', () => build({ person: 'A2', pose: 'C3', poseText: '重心落左脚', dialect: 'gpt' }), '重心', noteChange('pose', 'C3')],

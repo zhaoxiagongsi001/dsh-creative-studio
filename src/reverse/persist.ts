@@ -277,7 +277,6 @@ export function coerceReverseOptions(raw: unknown): ReverseOptions {
   return {
     person: oneOf(source.person, ['none', 'A1', 'A2', 'A3'] as const, base.person ?? 'none'),
     clothing: oneOf(source.clothing, ['B1', 'B2', 'B3'] as const, base.clothing ?? 'B1'),
-    clothingVisible: boolOf(source.clothingVisible, false),
     clothingText: textOf(source.clothingText, MAX_SNAPSHOT_OPTION_TEXT),
     pose: oneOf(source.pose, ['C1', 'C2', 'C3'] as const, base.pose ?? 'C1'),
     poseText: textOf(source.poseText, MAX_SNAPSHOT_OPTION_TEXT),

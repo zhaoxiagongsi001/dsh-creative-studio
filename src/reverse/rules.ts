@@ -40,13 +40,12 @@ export interface ReverseOptions {
    * 本次反推**带了服饰参考图**（图 2）。
    *
    * `true` = 态 2：反推模型当场能看见衣物，直接把款式/颜色/面料写成文字落进 1.4 段，
-   * 生图阶段不再为服饰贴图；`false`/缺省 = 态 1，写「取自参考图 1」（生图时他贴的目标人物图）。
+   * 生图阶段不再为服饰贴图；`false`/缺省 = 态 1，写「取自参考图 1」——参考图 1 是**生图时**
+   * 才贴的目标人物图，反推阶段看不到它，所以正文只写归属、不描述原图那件衣服。
    *
    * **只由宿主按实际收到的图片张数置位**，浏览器不能自己声明（见 `reverse/generate.ts`）。
    */
   clothingRef?: boolean
-  /** B2 态 1 的前提：用户确认目标人物图里能看清服装（态 2 下无意义，模型自己看得见）。 */
-  clothingVisible?: boolean
   /** B3 自填描述（需含款式/颜色/面料/领型/下摆）。 */
   clothingText?: string
   /** 姿态档位（仅 A2 可选；A3 自带「姿态取自参考图」）。 */
@@ -217,13 +216,16 @@ const REDRAW_TEXT: Record<RedrawMode, string> = {
 const B1_LINE =
   '服装：款式、领型、袖型、下摆长度、面料与图案完全按原图，不改颜色、不加配饰；允许因参考图的身形出现自然的合身度与褶皱差异。'
 
-/** B2 态 1：归属「参考图 1」（生图时贴的目标人物图）。 */
+/** B2 态 1：归属「参考图 1」= **生图时**才贴的目标人物图。
+ *
+ * 老板 2026-11-16 再次澄清：选了「跟参考图」但反推时没给服饰图，那是**正常路径** ——
+ * 生图时他会贴参考图。所以这里**不许**再降级成「按原图服装」（旧实现有个
+ * 「目标图能看清服装」勾选，不勾就退回 B1，等于又拿反推的原图当参考，正是他指出的错）。
+ * 反推阶段根本看不到那张图，能做的是：① 写死归属句；② 交代穿着状态（占比/走向/受光/褶皱）；
+ * ③ 明确禁止把原图那件衣服写成文字。
+ */
 const B2_REF_LINE =
-  '服装：款式、面料、图案与配色取自参考图 1；保留原图的服装在画面中的占比、走向与光影关系，仅替换具体款式。'
-
-/** B2 态 1 降级：用户没确认那张图能看清服装，按 B1 口径处理。 */
-const B2_UNKNOWN_LINE =
-  '服装：用户未确认目标图中能看清服装，按 B1 口径处理——款式、领型、袖型、下摆长度、面料与图案完全按原图，不改颜色、不加配饰；允许因参考图的身形出现自然的合身度与褶皱差异。'
+  '服装：款式、面料、图案与配色**取自参考图 1**（参考图 1 是生图阶段才提供的那张目标人物图，本次反推看不到它）——1.4 段只写这句归属 + 保留原图的穿着状态（服装在画面中的占比、走向、受光与褶皱）；**不要写原图那件衣服的具体款式、颜色、面料、图案**，也不要写「服装按原图」这类句子。'
 
 /** B2 态 2：看图写文字，禁止写归属句。 */
 const B2_VISION_LINE =
@@ -233,8 +235,8 @@ const B2_VISION_LINE =
 function clothingLine(options: ReverseOptions): string {
   const clothing = options.clothing ?? 'B1'
   if (clothing === 'B2') {
-    if (options.clothingRef === true) return B2_VISION_LINE
-    return options.clothingVisible === true ? B2_REF_LINE : B2_UNKNOWN_LINE
+    // 态 2（给了服饰图）→ 看图写成文字；态 1（没给）→ 只写归属，生图时他贴参考图。
+    return options.clothingRef === true ? B2_VISION_LINE : B2_REF_LINE
   }
   if (clothing === 'B3') {
     const text = typeof options.clothingText === 'string' ? options.clothingText.trim() : ''
@@ -280,7 +282,7 @@ function poseLine(options: ReverseOptions): string {
   if (options.poseRef === true) {
     return '姿态：依据**随本消息附上的姿态参考图**把你看到的姿态写成具体文字——身体重心、躯干朝向、四肢角度、手部动作与视线方向逐项写清；机位高度、画幅与景别按原图。**正文里不要指向任何附加图**（不要写「见参考图」「图里那个姿势」这类句子）；若那张图只拍到半身，不写看不到的下半身姿态。'
   }
-  return '姿态：整体姿态、身体重心、四肢角度与手部动作取自参考图 1，保持原图机位高度与视线方向。'
+  return '姿态：整体姿态、身体重心、四肢角度与手部动作**取自参考图 1**（生图阶段才提供，本次反推看不到它）——姿态句只写这句归属，保留原图机位高度与视线方向；**不要写原图姿态的重心、角度、手部动作细节**，也不要写「姿态按原图」这类句子。'
 }
 
 /**
@@ -385,6 +387,26 @@ function personBlock(options: ReverseOptions): string {
   )
   lines.push(`1.1 段首句必须写（强度：${lock === 'short' ? '短' : lock === 'strong' ? '强' : '中'}）：${LOCK_SENTENCES[lock]}`)
   lines.push(`年龄口径：${age}；只写量级词，不写具体生日或年龄数字细节。`)
+
+  /**
+   * 态 1 的显式提醒（老板 2026-11-16）。
+   *
+   * 他要的是：选了「跟参考图」、反推时又没给图 → **生图时他会贴**，反推必须按「将来有那张图」来写。
+   * 光写一句「取自参考图 1」还不够：模型手里只有原图，会顺手把原图的衣服/姿态细节写进正文，
+   * 于是生图时参考图与文字打架，出图仍按原图走 —— 这就是他看到的「等于用原图做参考」。
+   * 所以这里把「不许写原图细节」写成硬指令。
+   */
+  const clothingWaitingRef = (options.clothing ?? 'B1') === 'B2' && options.clothingRef !== true
+  const poseWaitingRef = poseFollowsReference(options) && options.poseRef !== true
+  if (clothingWaitingRef || poseWaitingRef) {
+    const which = [clothingWaitingRef ? '服装' : '', poseWaitingRef ? '姿态' : ''].filter((item) => item !== '').join(' / ')
+    const relations = [
+      clothingWaitingRef ? '服装的占比/走向/受光/褶皱' : '',
+      poseWaitingRef ? '姿态的机位/视线/画幅' : '',
+    ].filter((item) => item !== '').join('、')
+    lines.push(`【态 1 · ${which}跟生图参考图】本次反推看不到目标人物图（生图阶段才由用户提供）：${which} 只写「取自参考图 1」的归属句与必要的画面关系（${relations}），**不要把原图里的${which}细节写成文字描述**——写成描述就会和生图那张参考图打架，出图又会回到原图。`)
+  }
+
   lines.push(takeList(tier))
   lines.push(notTakeList(options.clothing ?? 'B1'))
 

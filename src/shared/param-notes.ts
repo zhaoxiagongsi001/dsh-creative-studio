@@ -105,7 +105,7 @@ export const PARAM_NOTE_GROUPS: readonly ParamNoteGroup[] = [
       },
       {
         group: 'clothing', id: 'B2', label: 'B2 跟参考图', where: '第 1 段服装句',
-        change: '改成「款式/面料/图案/配色取自参考图 1，保占比与光影」', effect: '衣服跟着生图时贴的那张参考图走',
+        change: '服装只写「取自参考图 1」，不写原图那件衣服', effect: '生图时贴的参考图决定衣服',
       },
       {
         group: 'clothing', id: 'B2+ref', label: 'B2 跟参考图（已给服饰图）', where: '第 1 段服装句',
@@ -128,7 +128,7 @@ export const PARAM_NOTE_GROUPS: readonly ParamNoteGroup[] = [
       },
       {
         group: 'pose', id: 'C2', label: 'C2 跟参考图', where: '第 1 段姿态句',
-        change: '整体姿态/重心/四肢/手部取自参考图 1，保机位与视线', effect: '姿势跟着生图时贴的那张参考图走',
+        change: '姿态只写「取自参考图 1」，不写原图姿态', effect: '生图时贴的参考图决定姿势',
       },
       {
         group: 'pose', id: 'C2+ref', label: 'C2 跟参考图（已给姿态图）', where: '第 1 段姿态句',
