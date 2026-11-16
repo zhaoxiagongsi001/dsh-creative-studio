@@ -36,7 +36,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { createHttpBackend } from './api.ts'
 import { cancelGenerate, clearGeneratedStage, dismissGenerateError, runnerState, startGenerate, subscribeRunner } from './generate-runner.ts'
 import { ArtDefs } from './art.tsx'
-import { Composer, GLOBAL_MAX_REFERENCES, prepareReference, referenceLimit, referencesRequired, type ParamState, type Reference } from './Composer.tsx'
+import { Composer, GLOBAL_MAX_REFERENCES, isHiddenParam, prepareReference, referenceLimit, referencesRequired, type ParamState, type Reference } from './Composer.tsx'
 import { ConfigModal } from './ConfigModal.tsx'
 import { WarnIcon } from './icons.tsx'
 import { fieldLabelOf } from './labels.ts'
@@ -201,6 +201,10 @@ export function paramsFromHistory(
   const extra: Record<string, string> = { ...current.extra }
   for (const [name, value] of Object.entries(snapshot.extra)) {
     if (value === '') continue
+    // 已下线的字段（压缩 / 流式预览 / 种子）不再搬回来：界面上没有它们的输入口，
+    // 写进 `extra` 只会在下次收敛时被清掉，不如不进 —— 免得提示里说「已写入 3 项」
+    // 而用户只看到 2 项变化。
+    if (isHiddenParam(name)) continue
     if (hasTable && !fieldAccepts(table.get(name), value)) { skipped.push(fieldLabelOf(name)); continue }
     if (extra[name] === value) continue
     extra[name] = value
@@ -777,6 +781,19 @@ export function ImageGenPanel(): React.JSX.Element {
     [modelCaps, model],
   )
 
+  /**
+   * 真正会渲染、会发送的参数表：剔掉已下线的字段（见 `HIDDEN_PARAM_NAMES`）。
+   *
+   * 为什么要在这一层也过滤：`snapExtra()` 是按字段表**重建**整份 `extra` 的 ——
+   * 字段表里还留着 `stream` / `output_compression`，它们就会被写回 `extra` 并随请求
+   * 发出去，出现「界面上没有这一格，请求里却带着它」；草稿里上一版留下的
+   * `stream:"false"` 也会一直活下来。界面隐藏与请求不发必须是同一份名单。
+   */
+  const visibleParameters: ParameterField[] = useMemo(
+    () => parameters.filter((field) => !isHiddenParam(field.name)),
+    [parameters],
+  )
+
   // 参数表一变（切模型、或列表/能力接口刚到）就把取值收敛到该模型的合法范围。
   // 两个 `snap*()` 在无变化时都返回原对象，所以这次 setState 会直接 bail out，
   // 不会因为 effect 依赖了 state 而打转。
@@ -791,8 +808,9 @@ export function ImageGenPanel(): React.JSX.Element {
     setParams((state) => snapParams(state, options))
     // 配置弹层里那个「输出格式」是**默认值**，不是空话：字段还没被用户动过时，
     // 它优先于字段自己的默认值（仍要落在该模型枚举内 —— 收敛逻辑会兜住）。
-    setExtra((state) => snapExtra(state, parameters, { output_format: config?.outputFormat ?? '' }))
-  }, [parameters, model, config?.outputFormat, snapEpoch])
+    // 这里用 visibleParameters：已下线的字段连键都不该留在 extra 里。
+    setExtra((state) => snapExtra(state, visibleParameters, { output_format: config?.outputFormat ?? '' }))
+  }, [parameters, visibleParameters, model, config?.outputFormat, snapEpoch])
 
   /** 该模型允许的参考图上限（已按网关全局 `maxItems: 16` 收敛）。 */
   const refLimit = referenceLimit(model)
@@ -820,8 +838,10 @@ export function ImageGenPanel(): React.JSX.Element {
     }
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return []
     const keys = new Set(Object.keys(parsed as Record<string, unknown>))
-    return parameters.filter((field) => keys.has(field.name)).map((field) => field.label)
-  }, [config?.extraJson, parameters])
+    // 只提醒**面板上看得见**的字段：已下线的（压缩 / 流式）就算被额外参数覆盖，
+    // 用户也没有对应的输入口可改，提醒只会变成噪音。
+    return visibleParameters.filter((field) => keys.has(field.name)).map((field) => field.label)
+  }, [config?.extraJson, parameters, visibleParameters])
 
   const preview = useMemo(
     () => history.find((item) => item.id === previewId),
@@ -854,15 +874,19 @@ export function ImageGenPanel(): React.JSX.Element {
   // --------------------------------------------------------------- 生成
 
   /**
-   * 随机种子入口已下线（老板 2026-11-15）：界面不再渲染 `seed`，历史草稿里若还留着
-   * 这个键，也不该继续发出去 —— 否则会出现「界面上没有这一格，请求里却带着它」。
-   * 只影响新请求；历史图的参数行仍照实显示当时的 seed。
+   * 已下线的参数入口（`seed` / `output_compression` / `stream`）不再发送（2026-11-16）。
+   *
+   * 背景：`seed` 在 2026-11-15 下线时只做了界面隐藏，这里补了一刀「不发」；
+   * 现在压缩与流式预览也下线，名单统一交给 `isHiddenParam()`。
+   * 旧草稿 / 旧历史里可能还留着这些键，不清掉就会出现「界面上没有这一格，
+   * 请求里却带着它」。只影响新请求；历史图的参数行仍照实显示当时的取值。
    */
   const sendExtra = useMemo((): Record<string, string> => {
-    if (!('seed' in extra)) return extra
+    const drop = Object.keys(extra).filter((name) => isHiddenParam(name))
+    if (drop.length === 0) return extra
     const rest: Record<string, string> = {}
     for (const [name, value] of Object.entries(extra)) {
-      if (name !== 'seed') rest[name] = value
+      if (!isHiddenParam(name)) rest[name] = value
     }
     return rest
   }, [extra])

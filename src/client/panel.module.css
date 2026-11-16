@@ -147,6 +147,8 @@
 
 .chip:hover { background: var(--dsw-alias-interactive-bg-hover-solid); }
 .chip b { color: var(--dsw-alias-label-primary); font-weight: 500; }
+/* chip 里的固定文字（「模型」）不许被压成竖排，省略只发生在后面的 id 上。 */
+.chipLead { flex: none; }
 
 /* ------------------------------------------------------------ 未配置引导 */
 
@@ -219,14 +221,21 @@
 
 .composer {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: 14px;
-  padding: 16px 20px 16px 24px;
+  min-height: 0;
   min-width: 0;
+  padding: 16px 20px 16px 24px;
   overflow: auto;
 }
 
 .field { display: flex; flex-direction: column; gap: 6px; }
+
+/* 提示词块：吃掉左栏的剩余高度（2026-11-16 老板截图 ②）。
+ * 左栏是固定高度 + 弹性列的 flex 容器，`flex: 1` 让这一块把「参数区与模型行之间
+ * 那块空白」全部并进来 —— 下面的参考图 / 生成 / 参数自然整体下移。 */
+.fieldPrompt { flex: 1 1 auto; min-height: 0; }
 
 .fieldLabel {
   display: flex;
@@ -243,32 +252,13 @@
   margin-left: auto;
 }
 
-/*
- * 字段标题行里的小动作（2026-11-15：提示词标题旁的「清空」）。
- *
- * 用纯文字按钮而不是 btnSm：标题行只有 ~18px 高，24px 的按钮会把整行撑高、
- * 把下方的输入框往下推；这里只借文字色与下划线表达可点。
- */
-.labelAction {
-  flex: none;
-  height: 18px;
-  padding: 0 2px;
-  border: 0;
-  background: none;
-  font: inherit;
-  font-size: 12px;
-  color: var(--dsw-alias-label-secondary);
-  cursor: pointer;
-}
-
-.labelAction:hover:not(:disabled) {
-  color: var(--dsw-alias-label-primary);
-  text-decoration: underline;
-}
-
-.labelAction:disabled { opacity: 0.45; cursor: default; }
-
+/* 提示词框的外壳：跟着 .fieldPrompt 一起长，textarea 在里面 flex:1 撑满。
+ * `min-height: 0` 是必须的 —— 不然 flex 子项的最小内容高度会把它顶回内容高度。 */
 .promptWrap {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: var(--dsw-radius-sm);
   background: var(--dsw-specific-input-major);
@@ -277,12 +267,14 @@
 
 .promptWrap:focus-within { border-color: var(--dsw-alias-state-business-primary); }
 
+/* 提示词输入框：吃掉外壳里除工具条以外的全部高度。
+ * 不再保留 `resize: vertical` —— 高度已经由版面自适应，拖拽手柄会和 flex 打架。 */
 .prompt {
   display: block;
+  flex: 1 1 auto;
   width: 100%;
   min-height: 118px;
-  max-height: 260px;
-  resize: vertical;
+  resize: none;
   border: 0;
   outline: 0;
   padding: 10px 12px;
@@ -375,32 +367,52 @@
   line-height: 15px;
 }
 
-/* 参数 */
-.params { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+/* 参数（2026-11-16 紧凑版）
+ *
+ * 老板截图 ③：优化布局与大小、尽量紧凑，只留常用的 5~6 项。
+ * 形态从「标签一行 + 控件一行（30px）」改成「标签与控件同一行（28px）」，
+ * 两列网格 —— 5 项 = 3 行 ≈ 100px（原来 176px），纵向省掉约 75px。
+ * 标签固定 50px（最长的「输出格式」4 个汉字 × 12px = 48px），控件吃掉剩余宽度。
+ */
+.params { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; }
+
+.paramField {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
 
 .paramLabel {
-  font-size: 11.5px;
+  flex: none;
+  width: 50px;
+  font-size: 12px;
+  line-height: 16px;
   color: var(--dsw-alias-label-secondary);
-  margin-bottom: 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .select {
   position: relative;
   display: flex;
   align-items: center;
-  height: 30px;
-  padding: 0 28px 0 10px;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 28px;
+  padding: 0 24px 0 8px;
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: var(--dsw-radius-sm);
   background: var(--dsw-alias-button-elevated-fill);
-  font-size: 13.5px;
+  font-size: 12.5px;
 }
 
 .select:hover { border-color: var(--dsw-alias-border-l4); }
 
 .select > .chev {
   position: absolute;
-  right: 8px;
+  right: 7px;
   color: var(--dsw-alias-label-tertiary);
   display: inline-flex;
   pointer-events: none;
@@ -414,20 +426,55 @@
   background: transparent;
   color: inherit;
   font: inherit;
+  font-size: 12.5px;
   width: 100%;
   cursor: pointer;
+}
+
+/* 文本 / 数值参数（`size`）的输入盒，与 .select 同高同底 */
+.paramInput {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-button-elevated-fill);
+}
+
+.paramInput:focus-within { border-color: var(--dsw-alias-state-business-primary); }
+
+.paramInput input {
+  width: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12.5px;
 }
 
 .paramsNote {
   display: flex;
   align-items: center;
-  gap: 5px;
-  margin-top: -6px;
+  gap: 4px;
+  margin-top: -2px;
+  min-width: 0;
   font-size: 11.5px;
+  line-height: 15px;
   color: var(--dsw-alias-label-secondary);
 }
 
 .paramsNote > svg { flex: none; }
+
+.paramsNoteText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 /* 参数警示（字段之间的约束 / 被裁掉的字段）—— 与普通说明区分开，用警示色 */
 .paramsNoteWarn {
@@ -441,34 +488,21 @@
 
 .paramsNoteWarn > svg { flex: none; margin-top: 1px; }
 
-/* 「高级」分组标题：把 seed / size / 压缩 / 流式 这几项与常态参数分开 */
-.paramGroup {
-  margin-top: 2px;
-  font-size: 11.5px;
-  color: var(--dsw-alias-label-secondary);
-}
-
-/* 数值型参数的区间提示 */
-.paramRange {
-  margin-top: 4px;
-  font-size: 11.5px;
-  color: var(--dsw-alias-label-secondary);
-}
-
-/* 开关（目前只有 `stream`），沿用 .select 的盒子度量保证参数网格不错位 */
+/* 开关参数（`stream` 已下线，保留给将来模型新声明的 boolean 字段），与 .select 同高 */
 .toggle {
   display: flex;
   align-items: center;
   gap: 7px;
-  width: 100%;
-  height: 30px;
-  padding: 0 10px;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: var(--dsw-radius-sm);
   background: var(--dsw-alias-button-elevated-fill);
   color: inherit;
   font: inherit;
-  font-size: 13.5px;
+  font-size: 12.5px;
   cursor: pointer;
 }
 
@@ -544,9 +578,17 @@
 .modelRow .chip {
   flex: 0 1 auto;
   min-width: 0;
+  /* 「模型」两个字不许被压成竖排：id 才是该缩的那一段（见下一条 b）。 */
+  white-space: nowrap;
 }
 
+/* 图标与「模型」两个字固定不缩，省略号只发生在模型 id 上。 */
+.modelRow .chip > svg,
+.modelRow .chip .chipLead { flex: none; }
+
 .modelRow .chip b {
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -574,10 +616,10 @@
 .result {
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto auto;
-  gap: 12px;
+  gap: 10px;
   min-height: 0;
   min-width: 0;
-  padding: 16px 24px;
+  padding: 12px 20px;
   overflow: hidden;
 }
 
@@ -760,30 +802,59 @@
   word-break: break-word;
 }
 
-/* 结果操作条（两行：信息一行、按钮一行） */
+/* 结果操作条（2026-11-16 起两行：落盘状态 / 模型参数 + 动作）
+ *
+ * 老板截图 ② 要求「整体优化布局和字体，节约纵向空间」。原来三行 84px（24 信息 +
+ * 8 间距 + 18 参数 + 8 间距 + 24 按钮），现在两行 ~52px：把按钮并进参数行、
+ * 时间与尺寸并进落盘行。所有信息都保留，只是不再各占一行。
+ */
 .resultBar {
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 4px;
   min-width: 0;
 }
 
-.resultInfo { display: flex; align-items: center; gap: 8px; min-width: 0; }
+/* 一条结果行：左内容可缩（省略号），右内容钉住不缩。
+ *
+ * `flex-wrap` 是给窄窗口留的退路：1024 宽时「模型 + 四个参数 + 五个按钮」挤不进
+ * 一行，宁可让按钮整组换到下一行，也不要把参数压成一个大写字母。 */
+.resultLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+  min-height: 24px;
+}
 
 .resultActions {
+  flex: none;
   display: flex;
   align-items: center;
-  gap: 8px;
-  justify-content: flex-end;
+  gap: 6px;
+  margin-left: auto;
+}
+
+/* 2026-11-16：结果行里的按钮比通用 btnSm 再小一档（22px / 12px 字），
+ * 五个按钮并排才不会把参数行挤成两行。 */
+.resultActions .btn {
+  height: 22px;
+  padding: 0 8px;
+  gap: 4px;
+  font-size: 12px;
+  border-radius: var(--dsw-radius-xs);
 }
 
 .resultBar .spacer { flex: 1; }
 
 .resultMeta {
   flex: none;
+  margin-left: auto;
   white-space: nowrap;
-  font-size: 12.5px;
+  font-size: 11.5px;
+  line-height: 16px;
   color: var(--dsw-alias-label-secondary);
 }
 
@@ -791,11 +862,13 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12.5px;
+  font-size: 12px;
+  line-height: 18px;
   color: var(--dsw-alias-state-success-primary);
 }
 
@@ -812,8 +885,14 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  min-width: 0;
-  font-size: 12.5px;
+  /* flex-basis 必须是 0：换成 auto 时，`flex-wrap` 会先按「内容宽度」断行，
+   * 1255 宽下参数（内容 520px）+ 五个按钮（347px）就超了，按钮白换一行。
+   * 基数为 0 + min-width 260 的组合：宽屏一行放下、facts 自动吃掉余量；
+   * 1024 这种窄屏才整组换行。 */
+  flex: 1 1 0;
+  min-width: 260px;
+  font-size: 11.5px;
+  line-height: 16px;
   color: var(--dsw-alias-label-secondary);
 }
 
@@ -869,7 +948,7 @@
 /* 历史 */
 .history {
   flex: none;
-  padding-top: 12px;
+  padding-top: 10px;
   border-top: 1px solid var(--dsw-alias-border-l1);
   min-width: 0;
 }

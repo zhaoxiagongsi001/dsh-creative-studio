@@ -98,4 +98,6 @@ export { ReversePane, parseSections, aspectOf, LOCK_DIMENSIONS, DEFAULT_LOCKS } 
 export { ImageGenPanel } from './ImageGenPanel.tsx'
 /** 单独导出给 `scripts/render-check.mjs`：要拿自定义参数表验证「哪些字段该渲染」。 */
 export { Composer } from './Composer.tsx'
+/** 单独导出给 `scripts/render-check.mjs`：要断言结果条的行数与内容。 */
+export { HistoryFacts, ResultStage } from './ResultStage.tsx'
 export { createHttpBackend, ROUTES } from './api.ts'

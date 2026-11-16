@@ -218,12 +218,14 @@ export function ResultStage(props: ResultStageProps): React.JSX.Element {
         )}
       </div>
 
-      {/* 结果操作条：三行（信息一行、**模型与参数**一行、按钮一行）—— 挤一行会把
-          保存路径与参数一起折掉，那是老板截图里红线标出的位置，专门要求「考虑长度」。
+      {/* 结果操作条：2026-11-16 起收成两行（老板截图 ②：节约纵向空间）。
+          第一行 = 落盘状态 + 时间/尺寸/耗时；第二行 = 模型与参数 + 五个动作。
+          原来三行（信息 / 参数 / 按钮）一行一件事，但每行之间还有 8px 间距，
+          加起来 84px 从舞台高度里扣；并成两行后是 52px 左右，且信息一项没少。
           只要舞台上有图就出现；生成中与出错时不出现（那两种状态下没有可操作的成品）。 */}
       {preview !== undefined && (run.kind === 'idle' || run.kind === 'done') && (
         <div className={css.resultBar}>
-          <div className={css.resultInfo}>
+          <div className={css.resultLine}>
             <span className={css.savedTag} title={preview.autoSavedPath ?? preview.savedPath ?? ''}>
               <CheckIcon />
               {preview.autoSavedPath !== undefined
@@ -232,21 +234,22 @@ export function ResultStage(props: ResultStageProps): React.JSX.Element {
                   ? `已存到插件目录 ${preview.savedPath}`
                   : '未保存'}
             </span>
-            <span className={css.spacer} />
             <span className={css.resultMeta}>
               {formatTime(preview.createdAt)} · {preview.aspectRatio} · {preview.resolution} · {preview.seconds}s
             </span>
           </div>
-          <HistoryFacts
-            image={preview}
-            {...props.currentModel === undefined ? {} : { currentModel: props.currentModel }}
-          />
-          <div className={css.resultActions}>
-            <button className={`${css.btn} ${css.btnSm}`} type="button" onClick={props.onSave}><SaveIcon />保存</button>
-            <button className={`${css.btn} ${css.btnSm}`} type="button" onClick={props.onSaveAs}>另存为…</button>
-            <button className={`${css.btn} ${css.btnSm}`} type="button" onClick={props.onCopy}><CopyIcon />复制</button>
-            <button className={`${css.btn} ${css.btnSm}`} type="button" onClick={props.onOpen}><OpenIcon />打开</button>
-            <button className={`${css.btn} ${css.btnSm}`} type="button" onClick={props.onRegenerate}><RetryIcon />重新生成</button>
+          <div className={css.resultLine}>
+            <HistoryFacts
+              image={preview}
+              {...props.currentModel === undefined ? {} : { currentModel: props.currentModel }}
+            />
+            <div className={css.resultActions}>
+              <button className={`${css.btn} ${css.btnSm}`} type="button" onClick={props.onSave}><SaveIcon />保存</button>
+              <button className={`${css.btn} ${css.btnSm}`} type="button" onClick={props.onSaveAs}>另存为…</button>
+              <button className={`${css.btn} ${css.btnSm}`} type="button" onClick={props.onCopy}><CopyIcon />复制</button>
+              <button className={`${css.btn} ${css.btnSm}`} type="button" onClick={props.onOpen}><OpenIcon />打开</button>
+              <button className={`${css.btn} ${css.btnSm}`} type="button" onClick={props.onRegenerate}><RetryIcon />重新生成</button>
+            </div>
           </div>
         </div>
       )}

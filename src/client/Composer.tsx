@@ -341,6 +341,25 @@ export function readAsDataUrl(blob: Blob): Promise<string> {
   })
 }
 
+/**
+ * 已下线的参数：界面不渲染，**请求里也不再带**（老板 2026-11-16 截图 ③）。
+ *
+ * 三个都在「非核心四项」那一侧：
+ *  - `seed`（2026-11-15 下线）：填死 = 每次一样、留空 = 每次随机，是最需要解释的一格，
+ *    对出图没有可见收益；
+ *  - `output_compression`：只对 jpeg/webp 生效、png 直接忽略，改成「上游默认」更省心；
+ *  - `stream`：只有 OpenAI 系有原生 SSE，其余通道忽略，开了也看不见差别。
+ *
+ * 历史图的参数行**仍然照实显示**当时用过的这些字段（那是历史事实，见 labels.ts）——
+ * 隐藏的只是「新请求的输入口」，不是「历史记录」。
+ */
+export const HIDDEN_PARAM_NAMES: readonly string[] = ['seed', 'output_compression', 'stream']
+
+/** 该字段是否已下线（不渲染、不发送）。 */
+export function isHiddenParam(name: string): boolean {
+  return HIDDEN_PARAM_NAMES.includes(name)
+}
+
 /** 一个下拉参数（`enum` 与「张数」共用）。 */
 function SelectField(props: {
   label: string
@@ -355,24 +374,26 @@ function SelectField(props: {
   const values = props.values.includes(props.value) || props.value === ''
     ? props.values
     : [props.value, ...props.values]
+  // 2026-11-16：标签与控件**同一行**（原来是标签一行、控件一行，两项两行 52px）。
+  // 一行 28px，5 个常用参数只占 3 行。用 <label> 包住，点标签也能展开下拉。
   return (
-    <div>
-      <div className={css.paramLabel} title={props.hint}>{props.label}</div>
-      <div className={css.select}>
+    <label className={css.paramField} title={props.hint ?? props.label}>
+      <span className={css.paramLabel}>{props.label}</span>
+      <span className={css.select}>
         <select value={props.value} onChange={(event) => { props.onChange(event.target.value) }}>
           {values.map((value) => <option key={value} value={value}>{value}</option>)}
         </select>
         <span className={css.chev}><ChevronIcon /></span>
-      </div>
-    </div>
+      </span>
+    </label>
   )
 }
 
 /**
  * 一个数值/文本参数。
  *
- * `clearable`（`seed` / `size` / `output_compression`）留空 = **不发这个字段**，
- * 所以 placeholder 要说清「留空会怎样」—— 尤其 `seed`：填死会让每次出图都一样。
+ * `clearable`（`size`）留空 = **不发这个字段**，placeholder 要说清「留空会怎样」。
+ * 区间提示不再单独占一行，收进 `title`：这一格本身就有 placeholder 说明。
  */
 function NumberField(props: {
   label: string
@@ -384,29 +405,27 @@ function NumberField(props: {
   placeholder?: string
   onChange: (value: string) => void
 }): React.JSX.Element {
+  const hint = props.min !== undefined || props.max !== undefined
+    ? `${props.hint ?? props.label}（允许 ${props.min ?? '?'} – ${props.max ?? '?'}）`
+    : props.hint
   return (
-    <div>
-      <div className={css.paramLabel} title={props.hint}>{props.label}</div>
-      <div className={css.input}>
+    <label className={css.paramField} title={hint ?? props.label}>
+      <span className={css.paramLabel}>{props.label}</span>
+      <span className={css.paramInput}>
         <input
           className={css.mono}
           spellCheck={false}
           inputMode={props.numeric ? 'numeric' : 'text'}
-          placeholder={props.placeholder ?? (props.numeric ? '留空 = 不发送' : '留空 = 不发送')}
+          placeholder={props.placeholder ?? '留空 = 不发送'}
           value={props.value}
           onChange={(event) => { props.onChange(event.target.value) }}
         />
-      </div>
-      {(props.min !== undefined || props.max !== undefined) && (
-        <div className={css.paramRange}>
-          允许 {props.min ?? '?'} – {props.max ?? '?'}
-        </div>
-      )}
-    </div>
+      </span>
+    </label>
   )
 }
 
-/** 一个开关参数（目前只有 `stream`）。 */
+/** 一个开关参数（`stream` 已下线，保留给将来模型新声明的 boolean 字段）。 */
 function ToggleField(props: {
   label: string
   value: boolean
@@ -414,8 +433,8 @@ function ToggleField(props: {
   onChange: (value: boolean) => void
 }): React.JSX.Element {
   return (
-    <div>
-      <div className={css.paramLabel} title={props.hint}>{props.label}</div>
+    <div className={css.paramField} title={props.hint ?? props.label}>
+      <span className={css.paramLabel}>{props.label}</span>
       <button
         className={css.toggle}
         type="button"
@@ -499,13 +518,11 @@ export function Composer(props: ComposerProps): React.JSX.Element {
   // 参数行**由所选模型的参数表驱动**：模型声明了什么就显示什么。
   // 拿不到能力表（非 OpenRouter 协议 / 老宿主）时退化成固定的四项。
   //
-  // `seed`（随机种子）按老板 2026-11-15 的要求下线：这一个字段对出图没有可见收益，
-  // 却要求用户理解「填死 = 每次一样、留空 = 每次随机」，是面板上最需要解释的一格。
-  // 只隐藏界面入口；`FIELD_SPECS` 与 `FIELD_LABELS` 仍保留它 —— 历史图的参数行
-  // 还要显示当时用过的 seed，那是历史事实，不该跟着新界面一起抹掉。
+  // 已下线的字段（`seed` / `output_compression` / `stream`，见 HIDDEN_PARAM_NAMES）
+  // 在这里一刀切掉：不渲染、不收集、请求里也不带。历史图的参数行不受影响。
   const fields = props.parameters ?? []
   const dynamic = fields.length > 0
-  const shown = (dynamic ? fields : LEGACY_FIELDS).filter((field) => field.name !== 'seed')
+  const shown = (dynamic ? fields : LEGACY_FIELDS).filter((field) => !isHiddenParam(field.name))
   const outputFields = shown.filter((field) => field.group === 'output')
   const advancedFields = shown.filter((field) => field.group === 'advanced')
 
@@ -805,22 +822,12 @@ export function Composer(props: ComposerProps): React.JSX.Element {
 
   return (
     <section className={css.composer}>
-      <div className={css.field}>
+      {/* 提示词块撑满左栏的剩余高度（2026-11-16 老板截图 ②）：下面那块空白原来
+          空在参数区与模型行之间，现在全部给提示词框 —— 其余区块（参考图 / 生成 /
+          参数）自然整体下移，模型行仍钉在最底部。 */}
+      <div className={`${css.field} ${css.fieldPrompt}`}>
         <div className={css.fieldLabel}>
           提示词
-          <button
-            className={css.labelAction}
-            type="button"
-            disabled={props.optimizing || props.prompt === ''}
-            title="清空提示词（只清这一格，参考图与参数不动）"
-            onClick={() => {
-              props.onPromptChange('')
-              // 清空不可撤销（草稿也会跟着空），给一句回执，免得以为没点中。
-              props.onNotice?.('提示词已清空', 'ok')
-            }}
-          >
-            清空
-          </button>
           <span className={css.hint}>Ctrl/⌘ + Enter 生成</span>
         </div>
         <div className={css.promptWrap}>
@@ -940,6 +947,21 @@ export function Composer(props: ComposerProps): React.JSX.Element {
                 生成
               </button>
             )}
+          {/* 清空提示词（2026-11-16 老板截图 ①）：从提示词标题旁挪到生成按钮旁边，
+              按钮等高并列。它还是只清提示词一格 —— 参考图与参数不动。 */}
+          <button
+            className={`${css.btn} ${css.btnLg}`}
+            type="button"
+            disabled={props.optimizing || props.prompt === ''}
+            title="清空提示词（只清这一格，参考图与参数不动）"
+            onClick={() => {
+              props.onPromptChange('')
+              // 清空不可撤销（草稿也会跟着空），给一句回执，免得以为没点中。
+              props.onNotice?.('提示词已清空', 'ok')
+            }}
+          >
+            清空
+          </button>
         </div>
         <div className={css.genMeta}>
           <span>{summaryParts.length === 0 ? '无额外参数' : summaryParts.join(' · ')}</span>
@@ -964,26 +986,33 @@ export function Composer(props: ComposerProps): React.JSX.Element {
         <div className={css.fieldLabel}>
           参数
           <span className={css.hint}>
-            {dynamic ? `${model?.id ?? '所选模型'} 声明的字段（${shown.length} 项）` : '该协议没有能力表 · 官方全局枚举'}
+            {dynamic ? `${model?.id ?? '所选模型'} · 常用 ${shown.length} 项` : '该协议没有能力表 · 官方全局枚举'}
           </span>
         </div>
         <div className={css.params}>
           {outputFields.map((field) => renderField(field))}
         </div>
         {advancedFields.length > 0 && (
-          <>
-            <div className={css.paramGroup}>高级</div>
-            <div className={css.params}>
-              {advancedFields.map((field) => renderField(field))}
-            </div>
-          </>
+          <div className={css.params}>
+            {advancedFields.map((field) => renderField(field))}
+          </div>
         )}
-        <div className={css.paramsNote}>
+        {/* 2026-11-16：原来是 2~3 行说明（参数由模型声明生成 / 不该发的绝不发 / 该模型
+            不声明哪几项）。老板截图 ③ 要求节约纵向空间，收成一行 11.5px；全文进 title。 */}
+        <div
+          className={css.paramsNote}
+          title={[
+            dynamic
+              ? '参数行按所选模型声明的 supported_parameters 生成：它没声明的字段不显示、也绝不发送；取值超出该模型枚举时同样不发。「压缩」「流式预览」已下线，不再发送。'
+              : '候选值为官方全局枚举；本协议没有模型能力表，参数能否生效由上游决定。',
+            hiddenCore.length > 0 ? `该模型不声明：${hiddenCore.join('、')}。` : '',
+          ].join('')}
+        >
           <InfoIcon />
-          {dynamic
-            ? '参数行完全由所选模型声明的 supported_parameters 生成：它没声明的字段不显示、也绝不发送；取值超出该模型枚举时同样不发'
-            : '候选值为官方全局枚举；本协议没有模型能力表，参数能否生效由上游决定'}
-          {hiddenCore.length > 0 && `。该模型不声明：${hiddenCore.join('、')}`}
+          <span className={css.paramsNoteText}>
+            {dynamic ? '仅显示模型声明项，其余不发送' : '官方全局枚举 · 生效与否由上游决定'}
+            {hiddenCore.length > 0 && ` · 未声明：${hiddenCore.join('、')}`}
+          </span>
         </div>
         {(props.overriddenFields?.length ?? 0) > 0 && (
           <div className={css.paramsNoteWarn}>
@@ -1011,7 +1040,8 @@ export function Composer(props: ComposerProps): React.JSX.Element {
         <div className={css.modelRow}>
           <button className={css.chip} type="button" onClick={props.onOpenModelPicker} title="切换本次使用的模型">
             <ListIcon />
-            模型 <b>{model?.id ?? '未选择'}</b>
+            <span className={css.chipLead}>模型</span>
+            <b>{model?.id ?? '未选择'}</b>
             <ChevronIcon />
           </button>
           <button className={css.btn} type="button" onClick={props.onOpenConfig} title="协议 / Base URL / API Key / 默认模型 / 自动保存目录 / 高级">

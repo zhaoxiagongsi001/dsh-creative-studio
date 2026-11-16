@@ -215,12 +215,14 @@ checkContains(imagePane, '参考图', '生图面板：参考图槽')
 checkContains(imagePane, 'Ctrl+V 粘贴', '生图面板：参考图区提示支持 Ctrl+V 粘贴')
 checkContains(imagePane, '历史记录', '生图面板：历史条')
 checkContains(imagePane, '连接配置', '生图面板：连接配置入口')
-// 2026-11-15 老板要求：生成按钮从最底部上移到参考图下面（参数区之前），
-// 并在提示词标题旁加「清空」。SSR 不跑交互，但位置与存在性都能靠首帧 HTML 断言：
-// 「生成」按钮必须出现在「参数」标题之前，否则说明又滑回底部了。
-// 注意：不能只断言「清空」两个字 —— ResultStage 历史条也有一个「清空」按钮，
-// 那样断言恒真。按 title 文案断言，才能钉住提示词标题旁这一个。
-checkContains(imagePane, '清空提示词', '生图面板：提示词旁有「清空」按钮')
+// 2026-11-15 / 11-16 老板要求：生成按钮在参考图下面（参数区之前），
+// 「清空提示词」挪到生成按钮旁边、两者并列。SSR 不跑交互，但位置与存在性都能靠
+// 首帧 HTML 断言：
+//  - 生成按钮必须出现在「参数」标题之前，否则说明又滑回底部了；
+//  - 「清空提示词」必须夹在生成按钮与参数区之间（= 在 generateRow 里），
+//    不能回到提示词标题行。
+// 注意：不能只断言「清空」两个字 —— ResultStage 历史条也有一个「清空」按钮。
+checkContains(imagePane, '清空提示词', '生图面板：「清空提示词」按钮存在')
 // 首帧草稿为空，「清空」应当是不可点的（disabled 属性必须落在它自己的 <button> 上）。
 const clearAt = imagePane.indexOf('清空提示词')
 const clearBtnAt = clearAt > 0 ? imagePane.lastIndexOf('<button', clearAt) : -1
@@ -236,6 +238,19 @@ check(
   '生图面板：生成按钮排在参数区之前（老板 2026-11-15 要求上移）',
   genAt > 0 && paramsAt > 0 && genAt < paramsAt,
   `生成按钮位置 ${genAt} / 参数区 ${paramsAt}`,
+)
+check(
+  '生图面板：清空按钮与生成按钮并列（排在生成之后、参数区之前）',
+  genAt > 0 && clearAt > genAt && clearAt < paramsAt,
+  `生成 ${genAt} / 清空 ${clearAt} / 参数区 ${paramsAt}`,
+)
+// 提示词框要吃掉左栏剩余高度（2026-11-16 老板截图 ②）：SSR 只能钉住「这一块挂了
+// 弹性列样式类」，真正的填充由 CSS 的 flex:1 完成，靠联调页截图复核。
+checkContains(imagePane, 'fieldPrompt', '生图面板：提示词块挂了弹性填充类（fieldPrompt）')
+checkNotContains(
+  imagePane,
+  'labelAction',
+  '生图面板：提示词标题行不再有「清空」文字按钮（2026-11-16 挪到生成按钮旁）',
 )
 
 // 随机种子（seed）按老板 2026-11-15 的要求下线。首帧没有模型能力表，走的是
@@ -281,6 +296,102 @@ const seededComposer = render(h(clientExports.Composer, {
 }), 'Composer（参数表声明了 seed）')
 checkNotContains(seededComposer, '随机种子', '参数区不再渲染随机种子（老板 2026-11-15 下线）')
 checkContains(seededComposer, '背景', '同一份参数表里的其它字段仍照常渲染')
+
+// 2026-11-16 老板截图 ③：压缩 / 流式预览也下线，只留常用 5~6 项。
+// 同样自造一份**声明了这两个字段**的参数表 —— 首帧没有能力表，不造的话断言恒真。
+// 同时钉住「没下线的 size 仍然渲染」，避免一刀切把正常字段也砍掉。
+const trimmedComposer = render(h(clientExports.Composer, {
+  prompt: '',
+  onPromptChange: () => {},
+  references: [],
+  onAddReference: () => {},
+  onRemoveReference: () => {},
+  params: { aspectRatio: '1:1', resolution: '1K', count: '1', quality: 'auto' },
+  onParamChange: () => {},
+  model: {
+    id: 'trim-test-model',
+    caps: ['图生图'],
+    price: '$0.01/张',
+    supportsReferences: true,
+    references: { min: 0, max: 4 },
+  },
+  running: false,
+  notConfigured: false,
+  onGenerate: () => {},
+  onCancel: () => {},
+  onOpenModelPicker: () => {},
+  onOpenConfig: () => {},
+  extra: {},
+  onExtraChange: () => {},
+  parameters: [
+    {
+      name: 'aspect_ratio', label: '比例', control: 'select', valueType: 'string', group: 'output',
+      values: ['1:1'], clearable: false, default: '1:1',
+    },
+    {
+      name: 'size', label: '尺寸', control: 'text', valueType: 'string', group: 'output',
+      clearable: true, default: '',
+    },
+    {
+      name: 'output_compression', label: '压缩', control: 'number', valueType: 'integer', group: 'advanced',
+      clearable: true, default: '', min: 0, max: 100,
+    },
+    {
+      name: 'stream', label: '流式预览', control: 'toggle', valueType: 'boolean', group: 'advanced',
+      clearable: false, default: 'false',
+    },
+  ],
+}), 'Composer（参数表含已下线字段）')
+// 断言用「>标签<」形式而不是裸词：`title` 属性里还留着完整解释（「压缩」「流式预览」
+// 已下线的说明），裸词会误判；这里要钉的是**渲染出来的参数标签**。
+checkNotContains(trimmedComposer, '>压缩<', '参数区不再渲染「压缩」（老板 2026-11-16 下线）')
+checkNotContains(trimmedComposer, '>流式预览<', '参数区不再渲染「流式预览」（老板 2026-11-16 下线）')
+checkNotContains(trimmedComposer, '>高级<', '高级分组随这两个字段一起消失')
+checkContains(trimmedComposer, '>尺寸<', '没下线的 size 字段仍照常渲染')
+
+// 结果条（2026-11-16 老板截图 ②：3 行 → 2 行）。render-check 原来没覆盖右栏，
+// 这里补一份带图的结果区，钉住「两行 + 信息不丢 + 五个动作都在」。
+const stageImage = {
+  id: 'gen-render-check',
+  art: 'photo',
+  size: '864 × 1536',
+  cost: 0.0349,
+  seconds: 28,
+  prompt: 'render-check 用图',
+  aspectRatio: '9:16',
+  resolution: '1K',
+  createdAt: Date.UTC(2026, 10, 15, 10, 23),
+  autoSavedPath: 'D:\\DSH\\.dsh-imagegen\\out\\2026-11-15_182348_gpt-image-2.5-flare.png',
+  model: 'openai/gpt-image-2.5-flare',
+  sentFields: { aspect_ratio: '9:16', quality: 'medium', n: '1', output_format: 'png', background: 'auto' },
+}
+const resultStage = render(h(clientExports.ResultStage, {
+  run: { kind: 'idle' },
+  preview: stageImage,
+  elapsedSec: 0,
+  onCancel: () => {},
+  onRetry: () => {},
+  onViewLog: () => {},
+  onSave: () => {},
+  onSaveAs: () => {},
+  onCopy: () => {},
+  onOpen: () => {},
+  onRegenerate: () => {},
+  history: [stageImage],
+  onSelectHistory: () => {},
+  onClearHistory: () => {},
+  currentModel: 'openai/gpt-image-2.5-flare',
+}), 'ResultStage（两行结果条）')
+check(
+  '结果条只有两行（2026-11-16 从 3 行并到 2 行）',
+  (resultStage.match(/resultLine/g) ?? []).length === 2,
+  `resultLine 出现 ${(resultStage.match(/resultLine/g) ?? []).length} 次`,
+)
+checkContains(resultStage, '已自动保存到', '结果条第一行：落盘路径')
+checkContains(resultStage, '9:16', '结果条第一行：比例仍在')
+checkContains(resultStage, '模型', '结果条第二行：模型 chip')
+checkContains(resultStage, '重新生成', '结果条第二行：五个动作都在')
+checkContains(resultStage, '另存为', '结果条第二行：另存为仍在')
 
 // 反推工作区单独渲染（给它一个回调，确认 props 契约成立）
 const reversePane = render(h(clientExports.ReversePane, { onUsePrompt: () => {} }), 'ReversePane')

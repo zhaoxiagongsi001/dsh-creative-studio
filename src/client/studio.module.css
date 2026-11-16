@@ -24,13 +24,19 @@
   border-bottom: 1px solid var(--dsw-alias-border-l2);
 }
 
-/* 顶栏：标题 + 模式切换 */
+/* 顶栏：标题 + 一句话说明 + 模式切换。
+ *
+ * 2026-11-16 老板截图 ①：模式切换挪到「成品图」右边。整栏收成一条横线：
+ * 标题 17/600、说明 12.5 次级色、切换器 30px 高，右侧全部留空 ——
+ * 右上角不再悬着控件，也不再从那两行里各占走一点呼吸感。
+ * 纵向：上 10（原 12）、下 8，省下的 2px 全部让给下方内容。
+ */
 .topBar {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 12px 20px 8px 24px;
+  gap: 10px;
+  padding: 10px 20px 8px 24px;
   min-width: 0;
 }
 
@@ -56,6 +62,7 @@
 .modeSeg {
   display: inline-flex;
   gap: 2px;
+  margin-left: 4px;
   padding: 3px;
   border-radius: 12px;
   background: var(--dsw-alias-bg-multi-select);
@@ -63,13 +70,15 @@
 }
 
 .modeBtn {
-  padding: 5px 14px;
+  padding: 0 12px;
+  height: 24px;
   border: 0;
   border-radius: 8px;
   background: transparent;
   color: var(--dsw-alias-label-secondary);
   font: inherit;
   font-size: 12.5px;
+  line-height: 1;
   cursor: pointer;
   white-space: nowrap;
 }

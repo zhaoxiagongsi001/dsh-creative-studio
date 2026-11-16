@@ -129,12 +129,16 @@ export function StudioPanel(): React.JSX.Element {
         </div>
       )}
 
+      {/*
+       * 顶栏：标题 · 一句话说明 · 模式切换（2026-11-16 老板截图 ①：模式切换从右上角
+       * 挪到「成品图」右边）。理由：那两颗按钮是**整块面板的导航**，不是右侧预览区的
+       * 工具栏；与标题排在一起，视线从左到右一条线读完，右上角留白也不再悬着两个控件。
+       */}
       <div className={styles.topBar}>
         <span className={styles.title}>图像创作</span>
         <span className={styles.sub}>
           {mode === 'word' ? '参考图 → 六段提示词' : '提示词 → 成品图'}
         </span>
-        <span className={styles.spacer} />
         <div className={styles.modeSeg}>
           <button
             type="button"
@@ -151,6 +155,7 @@ export function StudioPanel(): React.JSX.Element {
             词 → 图
           </button>
         </div>
+        <span className={styles.spacer} />
       </div>
 
       {mode === 'word' ? (
