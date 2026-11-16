@@ -34,6 +34,7 @@ import {
   type LoadedReverse,
 } from '../reverse/persist.ts'
 import type { ActiveModelResult, Backend, ReverseCard, ReverseCardGroup, ReverseOptions } from './types.ts'
+import { PARAM_NOTE_GROUPS, activeNotes, type ParamNoteGroupId } from '../shared/param-notes.ts'
 
 /** 后端单例（整个面板共用一份，避免每次渲染重建）。 */
 const backend: Backend = createHttpBackend()
@@ -458,10 +459,24 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
   }, [run, groups])
 
   const setOpt = useCallback(<K extends keyof ReverseOptions>(key: K, value: ReverseOptions[K]) => {
+    // 记一下「刚动了哪组」：参数影响条把它排到第一行 —— 选哪个就先看到哪个的解释。
+    const touched: ParamNoteGroupId | undefined =
+      key === 'person' ? 'person'
+        : key === 'lockStrength' ? 'lock'
+          : key === 'clothing' || key === 'clothingVisible' || key === 'clothingText' ? 'clothing'
+            : key === 'pose' || key === 'poseText' ? 'pose'
+              : key === 'redraw' ? 'redraw'
+                : key === 'locks' ? 'locks'
+                  : key === 'nsfw' ? 'nsfw'
+                    : key === 'dialect' ? 'dialect'
+                      : key === 'extra' ? 'extra'
+                        : undefined
+    if (touched !== undefined) setLastTouched(touched)
     setOptions((current) => ({ ...current, [key]: value }))
   }, [])
 
   const toggleLock = useCallback((dimension: string) => {
+    setLastTouched('locks')
     setOptions((current) => {
       const locks = current.locks ?? []
       const next = locks.includes(dimension) ? locks.filter((item) => item !== dimension) : [...locks, dimension]
@@ -470,6 +485,7 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
   }, [])
 
   const toggleCard = useCallback((card: ReverseCard) => {
+    setLastTouched('cards')
     setOptions((current) => {
       const cards = current.cards ?? []
       const exists = cards.some((item) => item.name === card.name)
@@ -588,6 +604,66 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
   const selectedCards = options.cards ?? []
   const activeGroup = groups[groupIndex]
 
+  /**
+   * 参数影响说明（老板 2026-11-16 截图 ②）。
+   *
+   * 常驻条只讲「偏离默认的那几项」——默认值不占行，所以大多数时候 1–3 行；
+   * 「全部档位说明」弹层展示全部档位，当前选中的那格高亮。
+   * 文案与「哪些算当前生效」的推导都在 `src/shared/param-notes.ts`，
+   * `scripts/rules-check.mjs` 离线断言防漂移。
+   */
+  const [notesOpen, setNotesOpen] = useState(true)
+  const [atlasOpen, setAtlasOpen] = useState(false)
+  /** 最近改动过的参数组（「参数影响」条把它排到第一行）。 */
+  const [lastTouched, setLastTouched] = useState<ParamNoteGroupId | undefined>(undefined)
+  const notes = useMemo(
+    () => activeNotes(
+      {
+        person: options.person,
+        lockStrength: options.lockStrength,
+        clothing: options.clothing,
+        pose: options.pose,
+        redraw: options.redraw,
+        nsfw: options.nsfw,
+        dialect: options.dialect,
+        locks: selectedLocks,
+        cardNames: selectedCards.map((card) => card.name),
+        extra: options.extra,
+      },
+      LOCK_DIMENSIONS,
+      DEFAULT_LOCKS,
+    ),
+    [options, selectedLocks, selectedCards],
+  )
+  /**
+   * 排序：最近改动那组排最前（选哪个就先看到哪个的解释），其余保持固定顺序。
+   * 只影响展示，不改 `activeNotes` 的推导本身。
+   */
+  const orderedNotes = useMemo(() => {
+    if (lastTouched === undefined) return notes
+    const prefix = `${lastTouched}:`
+    return [...notes.filter((note) => note.key.startsWith(prefix)), ...notes.filter((note) => !note.key.startsWith(prefix))]
+  }, [notes, lastTouched])
+  /** 常驻条最多 3 行，多出来的项数在标题行右侧显示「共 N 项」。 */
+  const shownNotes = orderedNotes.slice(0, 3)
+
+  /** 弹层里某个档位是不是当前选中的（高亮用）。 */
+  const noteActive = (group: ParamNoteGroupId, id: string): boolean => {
+    switch (group) {
+      case 'person': return (options.person ?? 'none') === id
+      case 'lock': return (options.lockStrength ?? 'medium') === id
+      case 'clothing': return (options.clothing ?? 'B1') === id
+      case 'pose': return (options.pose ?? 'C1') === id
+      case 'redraw': return (options.redraw ?? 'D2') === id
+      case 'locks': return selectedLocks.includes(id)
+      case 'nsfw': return (options.nsfw ?? '') === id
+      case 'dialect': return (options.dialect ?? 'gpt') === id
+      case 'cards': return selectedCards.length > 0
+      case 'extra': return (options.extra ?? '').trim() !== ''
+      default: return false
+    }
+  }
+
   /** 是否在做身份替换（决定锁脸强度与姿态档是否可用）。 */
   const personActive = (options.person ?? 'none') !== 'none'
   /** 姿态档只在 A2 / A3 可选（A1 时规范要求隐藏）。 */
@@ -683,15 +759,32 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
         />
 
         <div className={styles.leftFoot}>
-          {run.kind === 'running' ? (
-            <button type="button" className={styles.reverseBtn} onClick={cancel}>
-              ◐ 反推中 {elapsed}s · 点此取消
+          {/*
+            「反推 + 用这段去生图」并排（老板 2026-11-16 截图 ①）。
+            原来「用这段去生图」钉在右栏最底部的动作条上，提示词一长就得滚到底才点得到；
+            现在紧跟反推按钮 —— 与生图面板「生成 + 清空」同一套排法：主按钮 flex:1 占剩余，
+            次级按钮自动宽、两者等高 38px。
+          */}
+          <div className={styles.actRow} data-act="reverse-row">
+            {run.kind === 'running' ? (
+              <button type="button" className={styles.reverseBtn} onClick={cancel}>
+                ◐ 反推中 {elapsed}s · 点此取消
+              </button>
+            ) : (
+              <button type="button" className={styles.reverseBtn} disabled={!canReverse} onClick={() => void reverse()}>
+                ✦ {run.kind === 'done' ? '重新反推' : '反推'}
+              </button>
+            )}
+            <button
+              type="button"
+              className={styles.goBtn}
+              disabled={currentText === ''}
+              title={currentText === '' ? '先反推出一段提示词，再送去生图' : '把这段提示词带进「词 → 图」'}
+              onClick={() => { if (currentText !== '') onUsePrompt(currentText) }}
+            >
+              用这段去生图 →
             </button>
-          ) : (
-            <button type="button" className={styles.reverseBtn} disabled={!canReverse} onClick={() => void reverse()}>
-              ✦ {run.kind === 'done' ? '重新反推' : '反推'}
-            </button>
-          )}
+          </div>
           <div className={styles.footNote}>
             {run.kind === 'done' ? `上次 ${(run.elapsedMs / 1000).toFixed(1)}s · 失败不计费` : '六段结构 · 失败不计费'}
           </div>
@@ -957,6 +1050,44 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
           )}
         </div>
 
+        {/*
+          参数影响常驻说明条（老板 2026-11-16 截图 ②）。
+          选参数时最容易发懵的是「这一档到底改了提示词的什么」——这里常驻 1–3 行讲清楚：
+          「改哪段 → 提示词怎么变 → 看到什么效果」。只讲偏离默认的项，所以不占太多高度；
+          「全部档位说明」打开全表弹层（含默认档），点「收起」可让位给提示词正文。
+        */}
+        <div className={styles.noteBar} data-act="param-notes">
+          <div className={styles.noteHead}>
+            <span className={styles.noteTitle}>参数影响</span>
+            {notes.length > shownNotes.length && (
+              <span className={styles.noteCount}>共 {notes.length} 项</span>
+            )}
+            <span style={{ marginLeft: 'auto' }} />
+            <button type="button" className={styles.mini} onClick={() => setAtlasOpen(true)}>全部档位说明</button>
+            <button
+              type="button"
+              className={styles.mini}
+              onClick={() => setNotesOpen((open) => !open)}
+              title={notesOpen ? '收起说明，把高度让给提示词' : '展开说明'}
+            >
+              {notesOpen ? '收起' : '展开'}
+            </button>
+          </div>
+          {notesOpen && shownNotes.length > 0 && (
+            <div className={styles.noteLines}>
+              {shownNotes.map((note) => (
+                <div key={note.key} className={styles.noteLine} title={`${note.where}：${note.change} → ${note.effect}`}>
+                  <b className={styles.noteLabel}>{note.label}</b>
+                  <span className={styles.noteWhere}>{note.where}</span>
+                  <span className={styles.noteChange}>{note.change}</span>
+                  <span className={styles.noteArrow}>→</span>
+                  <span className={styles.noteEffect}>{note.effect}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
         {/* 六段导航：只在正文真的解析出结构时出现，解析失败不占位 */}
         {run.kind === 'done' && sections.length > 0 && (
           <div className={styles.nav}>
@@ -1032,8 +1163,9 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
           </div>
         )}
 
-        {/* 动作条 */}
-        <div className={styles.actBar}>
+        {/* 动作条：只剩复制 / 另存 / 统计。「用这段去生图」已挪到左栏反推按钮旁，
+            这里不再放第二个入口（同一动作两个按钮只会让人犹豫点哪个）。 */}
+        <div className={styles.actBar} data-act="prompt-actions">
           <button type="button" className={styles.mini} disabled={run.kind !== 'done'} onClick={() => void copyPrompt()}>
             复制
           </button>
@@ -1064,16 +1196,48 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
               <span className={styles.actNum}>{(run.elapsedMs / 1000).toFixed(1)}s</span>
             </span>
           )}
-          <span className={styles.actSpacer} />
-          <button
-            type="button"
-            className={styles.goBtn}
-            disabled={currentText === ''}
-            onClick={() => { if (currentText !== '') onUsePrompt(currentText) }}
-          >
-            用这段去生图 →
-          </button>
         </div>
+
+        {/* 全部档位说明弹层：盖住右栏而不是挤占布局，关掉就回到提示词。
+            点遮罩也能关 —— 这是只读说明，不该逼人找关闭按钮。 */}
+        {atlasOpen && (
+          <div className={styles.atlasMask} role="presentation" onClick={() => setAtlasOpen(false)}>
+            <div
+              className={styles.atlas}
+              role="dialog"
+              aria-label="全部档位说明"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <div className={styles.atlasHead}>
+                <b>全部档位说明</b>
+                <span className={styles.atlasHint}>每条：改哪段 → 提示词怎么变 → 看到什么效果</span>
+                <span style={{ marginLeft: 'auto' }} />
+                <button type="button" className={styles.mini} onClick={() => setAtlasOpen(false)}>关闭</button>
+              </div>
+              <div className={styles.atlasBody}>
+                {PARAM_NOTE_GROUPS.map((group) => (
+                  <section key={group.group} className={styles.atlasGroup}>
+                    <h5>{group.title}</h5>
+                    <p className={styles.atlasSummary}>{group.summary}</p>
+                    {group.entries.map((entry) => {
+                      const on = noteActive(group.group, entry.id)
+                      return (
+                        <div key={`${group.group}:${entry.id}`} className={`${styles.atlasRow} ${on ? styles.atlasRowOn : ''}`}>
+                          <span className={styles.atlasLabel}>{entry.label}</span>
+                          <span className={styles.atlasWhere}>{entry.where}</span>
+                          <span className={styles.atlasChange}>{entry.change}</span>
+                          <span className={styles.atlasArrow}>→</span>
+                          <span className={styles.atlasEffect}>{entry.effect}</span>
+                          {on && <span className={styles.atlasOnTag}>当前</span>}
+                        </div>
+                      )
+                    })}
+                  </section>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </>
   )

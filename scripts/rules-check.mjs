@@ -9,6 +9,7 @@
  * 用法：node scripts/rules-check.mjs
  */
 import path from 'node:path'
+import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { fileURLToPath } from 'node:url'
 
@@ -212,6 +213,95 @@ for (const person of ['none', 'A1', 'A2', 'A3'])
 
 const leaking = combos.filter((options) => build(options).includes('参考图 2'))
 check(`全组合（${combos.length} 组）都不出现「参考图 2」`, leaking.length === 0, `${leaking.length} 组泄漏，例：${JSON.stringify(leaking[0])}`)
+
+// ============================================================ 参数说明自检（2026-11-16 截图 ②）
+//
+// 界面新增的「参数影响」说明是对 rules.ts 的人话翻译。它的失败方式是静默的：
+//   1. 漏了某个档位 —— 老板选了却发现没有解释；
+//   2. 段号/措辞写错 —— 说明说「第 6 段」，实际规则写在第 1 段，比没有更糟。
+// 这里离线断言：每个界面档位都有说明、段号落在输出协议的 0–6、关键措辞与
+// instructionsOf() 对得上。
+
+const notesSource = readFileSync(path.join(root, 'src', 'shared', 'param-notes.ts'), 'utf8')
+const persistSource = readFileSync(path.join(root, 'src', 'reverse', 'persist.ts'), 'utf8')
+const paneSource = readFileSync(path.join(root, 'src', 'client', 'ReversePane.tsx'), 'utf8')
+
+/** 从 `oneOf(source.field, ['a', 'b'])` 里抓枚举值（界面档位以 persist 的收敛表为准）。 */
+function enumOf(field, source) {
+  const match = new RegExp(`${field}:\\s*oneOf\\([^[]*\\[([^\\]]+)\\]`).exec(source)
+  return match === null ? [] : [...match[1].matchAll(/'([^']+)'/g)].map((item) => item[1])
+}
+
+/** 从 `const NAME = [ ... ] as const` 里抓 `id: 'x'`。 */
+function idsOf(constName, source) {
+  const match = new RegExp(`const ${constName} = \\[([\\s\\S]*?)\\] as const`).exec(source)
+  return match === null ? [] : [...match[1].matchAll(/id: '([^']+)'/g)].map((item) => item[1])
+}
+
+const noteEntryPattern =
+  /\{\s*group: '([^']+)', id: '([^']+)', label: '([^']+)', where: '([^']+)',\s*change: '([^']+)', effect: '([^']+)',?\s*\}/g
+const noteEntries = [...notesSource.matchAll(noteEntryPattern)].map((match) => ({
+  group: match[1], id: match[2], label: match[3], where: match[4], change: match[5], effect: match[6],
+}))
+check(`参数说明：解析到全部条目（${noteEntries.length} 条）`, noteEntries.length > 0)
+
+const noteIndex = new Set(noteEntries.map((entry) => `${entry.group}:${entry.id}`))
+
+/** 断言某组里每个界面档位都有说明。 */
+function notesCover(group, ids, name) {
+  const missing = ids.filter((id) => !noteIndex.has(`${group}:${id}`))
+  check(`${name ?? group}：${ids.length} 档都有说明`, ids.length > 0 && missing.length === 0, missing.join(','))
+}
+
+notesCover('person', enumOf('person', persistSource), '参数说明·换人')
+notesCover('lock', enumOf('lockStrength', persistSource), '参数说明·锁脸')
+notesCover('clothing', enumOf('clothing', persistSource), '参数说明·服装')
+notesCover('pose', enumOf('pose', persistSource), '参数说明·姿态')
+notesCover('redraw', enumOf('redraw', persistSource), '参数说明·重绘')
+notesCover('nsfw', idsOf('NSFW_TIERS', paneSource).filter((id) => id !== ''), '参数说明·NSFW（不含「不处理」）')
+notesCover('dialect', idsOf('DIALECTS', paneSource), '参数说明·方言')
+notesCover('cards', ['*'], '参数说明·建议卡')
+notesCover('extra', ['*'], '参数说明·追加要求')
+
+// 六个锁定维度（顺序即界面顺序，以 persist.ts 的 LOCK_DIMENSIONS 为准）
+const lockDimensionMatch = /export const LOCK_DIMENSIONS[^=]*=\s*\[([^\]]+)\]/.exec(persistSource)
+const lockDimensions = lockDimensionMatch === null
+  ? []
+  : [...lockDimensionMatch[1].matchAll(/'([^']+)'/g)].map((item) => item[1])
+check('参数说明·锁定：读得到 6 个维度', lockDimensions.length === 6, lockDimensions.join(','))
+notesCover('locks', lockDimensions, '参数说明·锁定')
+
+// 段号：说明里的「第 N 段」必须落在输出协议 0–6 里（0 任务目标 … 6 约束条件）
+const segmentNumbers = [...notesSource.matchAll(/第([0-9+\s]+)段/g)]
+  .flatMap((match) => [...match[1].matchAll(/[0-9]+/g)].map((item) => Number(item[0])))
+const badSegments = segmentNumbers.filter((value) => value < 0 || value > 6)
+check(
+  `参数说明：段号都在 0–6（出现 ${[...new Set(segmentNumbers)].sort((a, b) => a - b).join(',')}）`,
+  segmentNumbers.length > 0 && badSegments.length === 0,
+  `越界 ${badSegments.join(',')}`,
+)
+
+// 简明扼要（老板原话）：每条「怎么变 / 效果」都要能一行读完
+const tooLong = noteEntries.filter((entry) => entry.change.length > 40 || entry.effect.length > 40)
+check('参数说明：每条 change/effect ≤ 40 字', tooLong.length === 0, tooLong.map((entry) => entry.label).join(','))
+
+// 措辞与规则层对得上：说明里说「改了这个」，instructionsOf() 里就必须真有这句话
+const noteChange = (group, id) =>
+  noteEntries.find((entry) => entry.group === group && entry.id === id)?.change ?? ''
+const crossChecks = [
+  ['A2 说明提到身形', () => build({ person: 'A2', dialect: 'gpt' }), '身形', noteChange('person', 'A2')],
+  ['中锁脸说明提到发际线', () => build({ person: 'A1', lockStrength: 'medium', dialect: 'gpt' }), '发际线', noteChange('lock', 'medium')],
+  ['强锁脸说明提到禁止依据文字', () => build({ person: 'A1', lockStrength: 'strong', dialect: 'gpt' }), '禁止依据文字', noteChange('lock', 'strong')],
+  ['B2 说明提到取自参考图', () => build({ person: 'A2', clothing: 'B2', clothingVisible: true, dialect: 'gpt' }), '取自参考图', noteChange('clothing', 'B2')],
+  ['C3 说明提到重心', () => build({ person: 'A2', pose: 'C3', poseText: '重心落左脚', dialect: 'gpt' }), '重心', noteChange('pose', 'C3')],
+  ['D1 说明提到维持原样', () => build({ person: 'none', redraw: 'D1', dialect: 'gpt' }), '维持原样', noteChange('redraw', 'D1')],
+  ['L2 说明提到压缩比例', () => build({ person: 'none', nsfw: 'L2', dialect: 'gpt' }), '压缩 40–60%', noteChange('nsfw', 'L2')],
+  ['锁定说明提到必须原样保留', () => build({ person: 'none', locks: ['构图', '光线'], dialect: 'gpt' }), '必须原样保留', noteChange('locks', '构图')],
+]
+for (const [name, make, needle, noteText] of crossChecks) {
+  const system = make()
+  check(name, system.includes(needle) && noteText.includes(needle), `规则含=${system.includes(needle)} 说明含=${noteText.includes(needle)}`)
+}
 
 // ============================================================ 汇总
 

@@ -399,6 +399,35 @@ checkContains(reversePane, '把图片拖到这里', '反推：空图态有拖入
 checkContains(reversePane, '拖入 / Ctrl+V / 点击', '反推：三种选图入口都写出来了')
 checkContains(reversePane, '反推', '反推：主按钮存在')
 
+// 2026-11-16 老板截图 ①：「用这段去生图」从右栏底部挪到反推按钮右侧。
+// 位置用渲染顺序证明 —— 它必须落在反推那一行（actRow）里，且底部动作条里不再有第二个。
+const reverseRowAt = reversePane.indexOf('data-act="reverse-row"')
+const actionsAt = reversePane.indexOf('data-act="prompt-actions"')
+check(reverseRowAt >= 0, '反推：「反推 + 用这段去生图」同一行的容器存在')
+check(
+  reverseRowAt >= 0 && reversePane.slice(reverseRowAt, reverseRowAt + 700).includes('用这段去生图'),
+  '反推：「用这段去生图」渲染在反推按钮同一行里',
+)
+check(
+  actionsAt >= 0 && !reversePane.slice(actionsAt).includes('用这段去生图'),
+  '反推：底部动作条不再放第二个「用这段去生图」入口',
+)
+check(
+  reverseRowAt >= 0 && actionsAt > reverseRowAt,
+  '反推：动作条排在按钮行之后（左栏在上、右栏在下）',
+)
+
+// 2026-11-16 老板截图 ②：参数影响常驻说明条 + 全部档位说明入口。
+const notesAt = reversePane.indexOf('data-act="param-notes"')
+check(notesAt >= 0, '参数说明：常驻条存在')
+check(
+  notesAt >= 0 && reversePane.slice(notesAt, notesAt + 800).includes('参数影响'),
+  '参数说明：常驻条标题是「参数影响」',
+)
+checkContains(reversePane, '全部档位说明', '参数说明：有「全部档位说明」入口')
+checkContains(reversePane, '收起', '参数说明：有「收起」（可以给提示词让高度）')
+checkContains(reversePane, '全默认', '参数说明：默认态有一行「全默认」说明，不会空着')
+
 // 纯函数：六段解析（模型按格式输出 → 结构化；不按格式 → 原样兜底）
 const six = [
   '# 0 - 任务目标（Task Objective）',
