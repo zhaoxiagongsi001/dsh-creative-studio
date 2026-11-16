@@ -10,6 +10,8 @@
  */
 import path from 'node:path'
 import { readFileSync } from 'node:fs'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
 import { fileURLToPath } from 'node:url'
 
@@ -80,8 +82,23 @@ lacks(short, '禁止依据文字描述重新设计任何面部特征', '锁脸 �
 const b1 = build({ person: 'A1', clothing: 'B1' })
 contains(b1, '款式、领型、袖型、下摆长度、面料与图案完全按原图', 'B1：保留原图原文')
 
+// ---------------------------------------------------------------- 服装 B2 两态（2026-11-16 修）
+//
+// 老板原话：选「跟参考图」时，实际想去「生图时贴的那张目标人物图」里取服装；
+// 旧实现写成「参考图（即本图）」＝反推的那张原图，于是 B2 ≡ B1，选了等于没选。
+// 现在：没给服饰图 → 归属「参考图 1」；给了服饰图 → 反推时就把衣服写成文字。
 const b2Visible = build({ person: 'A1', clothing: 'B2', clothingVisible: true })
-contains(b2Visible, '款式、面料、图案与配色取自参考图（即本图）', 'B2：服装取自参考图（即本图）')
+contains(b2Visible, '款式、面料、图案与配色取自参考图 1', 'B2 态1：服装取自参考图 1（不是「即本图」）')
+lacks(b2Visible, '即本图', 'B2 态1：不再出现「即本图」这个错误归属')
+lacks(b2Visible, '不取自参考图 1：① 服装款式、面料与图案', 'B2 态1：不取清单里的服装条已撤掉（否则自相矛盾）')
+lacks(b2Visible, '③ 原图的服装款式、背景与道具', 'B2 态1：A1 身份锁不再要求服装照原图')
+
+const b2Vision = build({ person: 'A2', clothing: 'B2', clothingRef: true })
+contains(b2Vision, '随本消息附上的服饰参考图', 'B2 态2：要求看图把衣物写成文字')
+contains(b2Vision, '【多图分工】', 'B2 态2：多图分工段出现')
+contains(b2Vision, '款式 / 颜色 / 面料 / 领型 / 袖型 / 下摆 / 图案', 'B2 态2：明确只取衣物信息')
+lacks(b2Vision, '服装：款式、面料、图案与配色取自参考图 1', 'B2 态2：不再写归属「参考图 1」')
+lacks(b2Vision, '必须保留：身形比例取自参考图 1，服装款式与图案保持原图不变', 'B2 态2：A2 身份锁的服装句已改口')
 
 // 2026-11-08 老板拍板：「生图时带原图」开关删除，生图阶段不再有第二张图。
 // 因此**任何档位**的输出里都不许再出现「参考图 2」——这是删除该功能后唯一的硬约束，
@@ -99,12 +116,29 @@ contains(b3Empty, '留出明确占位并标注', 'B3 空内容：留占位而不
 
 const c1 = build({ person: 'A2', pose: 'C1' })
 contains(c1, '姿态：姿态、重心与四肢角度完全按原图', 'C1：保持原图')
-const c2 = build({ person: 'A3', pose: 'C2' })
-contains(c2, '取自参考图（即本图）', 'C2：姿态取自参考图（即本图）')
-const c3 = build({ person: 'A3', pose: 'C3', poseText: '重心落左脚，躯干侧 45°' })
+// 姿态 C2 两态：旧实现写「取自参考图（即本图）」＝ C1 的同义词；现在归属「参考图 1」。
+const c2 = build({ person: 'A2', pose: 'C2' })
+contains(c2, '姿态：整体姿态、身体重心、四肢角度与手部动作取自参考图 1', 'C2 态1：姿态取自参考图 1')
+lacks(c2, '即本图', 'C2 态1：不再出现「即本图」')
+const c2Vision = build({ person: 'A2', pose: 'C2', poseRef: true })
+contains(c2Vision, '随本消息附上的姿态参考图', 'C2 态2：要求看图把姿态写成文字')
+contains(c2Vision, '【多图分工】', 'C2 态2：多图分工段出现')
+lacks(c2Vision, '姿态：整体姿态、身体重心、四肢角度与手部动作取自参考图 1', 'C2 态2：不再写归属「参考图 1」')
+// A3 的天赋口径：姿态取自参考图 1（档位自带），给了姿态图则改按图写文字。
+const a3Pose = build({ person: 'A3', locks: ['构图', '光线', '姿态', '色调'] })
+contains(a3Pose, '姿态：整体姿态、身体重心、四肢角度与手部动作取自参考图 1', 'A3：姿态取自参考图 1')
+contains(a3Pose, '已自动撤下：姿态', 'A3：默认锁里的「姿态」自动撤下（否则与档位口径对打）')
+lacks(a3Pose, '必须保留」：构图、光线、姿态、色调', 'A3：锁定清单里不再同时锁姿态')
+const a3Vision = build({ person: 'A3', poseRef: true })
+contains(a3Vision, '随本消息附上的姿态参考图', 'A3 态2：姿态改按图写文字')
+contains(a3Vision, '完整呈现 1.2 段文字描述的姿态', 'A3 态2：3 段取景句跟着改口')
+const c3 = build({ person: 'A2', pose: 'C3', poseText: '重心落左脚，躯干侧 45°' })
 contains(c3, '姿态：重心落左脚，躯干侧 45°', 'C3：自填内容进指令')
 const poseHidden = build({ person: 'A1', pose: 'C3', poseText: '不该出现' })
 lacks(poseHidden, '不该出现', 'A1：姿态档不生效（规范要求 A1 隐藏 C 组）')
+// A2+C2 时姿态来自参考图 1 → 默认锁「姿态」同样自动撤下
+const a2c2Locks = build({ person: 'A2', pose: 'C2', locks: ['构图', '光线', '姿态', '色调'] })
+contains(a2c2Locks, '已自动撤下：姿态（改由 参考图 1 决定）', 'A2+C2：默认锁「姿态」自动撤下')
 
 // ============================================================ 重绘 D1/D2/D3
 
@@ -214,6 +248,68 @@ for (const person of ['none', 'A1', 'A2', 'A3'])
 const leaking = combos.filter((options) => build(options).includes('参考图 2'))
 check(`全组合（${combos.length} 组）都不出现「参考图 2」`, leaking.length === 0, `${leaking.length} 组泄漏，例：${JSON.stringify(leaking[0])}`)
 
+// 2026-11-16：把「即本图」这个错误归属也纳入穷举 —— 它是 B2/C2 失效的真正原因，
+// 一旦被谁又写回来，这里当场红。
+const stale = combos.filter((options) => build(options).includes('即本图'))
+check(`全组合（${combos.length} 组）都不出现「即本图」`, stale.length === 0, `${stale.length} 组残留，例：${JSON.stringify(stale[0])}`)
+
+// 两态穷举：给了服饰图 / 姿态图时，提示词里不得再出现对应的「参考图 1」归属句，
+// 且必须出现多图分工段；没给时反过来。三层组合 × 有无图，覆盖到即可。
+const twoStateCombos = []
+for (const person of ['none', 'A1', 'A2', 'A3'])
+  for (const clothing of ['B1', 'B2', 'B3'])
+    for (const pose of ['C1', 'C2', 'C3'])
+      for (const clothingRef of [false, true])
+        for (const poseRef of [false, true])
+          twoStateCombos.push({ person, clothing, pose, clothingRef, poseRef, clothingVisible: true, dialect: 'gpt' })
+
+const visionLeaks = twoStateCombos.filter((options) => {
+  const text = build(options)
+  // 只有 B2 且真的带图才算「应该文字化」
+  if (options.clothing === 'B2' && options.clothingRef && text.includes('服装：款式、面料、图案与配色取自参考图 1')) return true
+  // A2+C2 或 A3 且带姿态图 → 不该再写归属「参考图 1」的姿态句
+  const poseFollows = options.person === 'A3' || (options.person === 'A2' && options.pose === 'C2')
+  if (poseFollows && options.poseRef && text.includes('姿态：整体姿态、身体重心、四肢角度与手部动作取自参考图 1')) return true
+  // 带了图却没出现多图分工段
+  if ((options.clothing === 'B2' && options.clothingRef) || (poseFollows && options.poseRef)) {
+    if (!text.includes('【多图分工】')) return true
+  }
+  // 没带图却出现多图分工段
+  if (!(options.clothing === 'B2' && options.clothingRef) && !(poseFollows && options.poseRef) && text.includes('【多图分工】')) return true
+  return false
+})
+check(`两态全组合（${twoStateCombos.length} 组）口径一致`, visionLeaks.length === 0, `${visionLeaks.length} 组不一致，例：${JSON.stringify(visionLeaks[0])}`)
+
+// ============================================================ 技能：可配置 + 动态扫描（2026-11-16）
+//
+// 老板要求「技能升级不该改代码」：这里在临时目录里造一份带 3 个文件的技能，
+// 用 setSkillDirOverrideForTests 指过去，断言 buildSystem 真把它们全读进来；
+// 再断言技能缺失时不抛错（反推仍能跑，只是质量退化）。
+const skillRoot = await mkdtemp(path.join(tmpdir(), 'dsh-skill-check-'))
+await mkdir(path.join(skillRoot, 'references'), { recursive: true })
+await writeFile(path.join(skillRoot, 'SKILL.md'), '# 测试技能\n技能正文标记-SKILL\n', 'utf8')
+await writeFile(path.join(skillRoot, 'references', 'prompt-template.md'), '模板标记-TEMPLATE\n', 'utf8')
+await writeFile(path.join(skillRoot, 'references', 'image-type-taxonomy.md'), '分类标记-TAXONOMY\n', 'utf8')
+// 技能升级新增的参考文件：写死文件名的旧实现读不到它，这里必须能读到。
+await writeFile(path.join(skillRoot, 'references', 'added-later.md'), '后加文件标记-ADDED\n', 'utf8')
+
+mod.setSkillDirOverrideForTests(skillRoot)
+const withSkill = await mod.buildSystem({ person: 'none', dialect: 'gpt' })
+contains(withSkill, '技能正文标记-SKILL', '技能：SKILL.md 进了 system')
+contains(withSkill, '模板标记-TEMPLATE', '技能：references/prompt-template.md 进了 system')
+contains(withSkill, '后加文件标记-ADDED', '技能：references 里新增的文件自动进了 system（不写死文件名）')
+const statusOk = await mod.skillStatus()
+check('技能状态：ready 且列出 4 个文件', statusOk.ready === true && statusOk.files.length === 4, `ready=${statusOk.ready} files=${statusOk.files.length}`)
+check('技能状态：来源标记为 test 覆盖', statusOk.source === 'test', String(statusOk.source))
+
+mod.setSkillDirOverrideForTests(path.join(skillRoot, 'not-exist'))
+const withMissing = await mod.buildSystem({ person: 'none', dialect: 'gpt' })
+check('技能缺失：不抛错，system 仍然产出', withMissing.includes('【本次口径】'), String(withMissing.length))
+const statusMissing = await mod.skillStatus()
+check('技能缺失：状态如实报 not ready', statusMissing.ready === false, String(statusMissing.ready))
+mod.setSkillDirOverrideForTests(undefined)
+await rm(skillRoot, { recursive: true, force: true })
+
 // ============================================================ 参数说明自检（2026-11-16 截图 ②）
 //
 // 界面新增的「参数影响」说明是对 rules.ts 的人话翻译。它的失败方式是静默的：
@@ -293,6 +389,8 @@ const crossChecks = [
   ['中锁脸说明提到发际线', () => build({ person: 'A1', lockStrength: 'medium', dialect: 'gpt' }), '发际线', noteChange('lock', 'medium')],
   ['强锁脸说明提到禁止依据文字', () => build({ person: 'A1', lockStrength: 'strong', dialect: 'gpt' }), '禁止依据文字', noteChange('lock', 'strong')],
   ['B2 说明提到取自参考图', () => build({ person: 'A2', clothing: 'B2', clothingVisible: true, dialect: 'gpt' }), '取自参考图', noteChange('clothing', 'B2')],
+  ['B2 态2 说明提到写成文字', () => build({ person: 'A2', clothing: 'B2', clothingRef: true, dialect: 'gpt' }), '写成具体文字', noteChange('clothing', 'B2+ref')],
+  ['C2 态2 说明提到写成文字', () => build({ person: 'A2', pose: 'C2', poseRef: true, dialect: 'gpt' }), '写成具体文字', noteChange('pose', 'C2+ref')],
   ['C3 说明提到重心', () => build({ person: 'A2', pose: 'C3', poseText: '重心落左脚', dialect: 'gpt' }), '重心', noteChange('pose', 'C3')],
   ['D1 说明提到维持原样', () => build({ person: 'none', redraw: 'D1', dialect: 'gpt' }), '维持原样', noteChange('redraw', 'D1')],
   ['L2 说明提到压缩比例', () => build({ person: 'none', nsfw: 'L2', dialect: 'gpt' }), '压缩 40–60%', noteChange('nsfw', 'L2')],

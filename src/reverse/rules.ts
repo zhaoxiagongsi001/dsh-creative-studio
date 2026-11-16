@@ -12,11 +12,12 @@
  *
  * 这一层是**纯函数**（除了读技能文件与卡片库），改口径不需要碰路由。
  */
-import { readFile } from 'node:fs/promises'
+import { readFile, readdir, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { homedir } from 'node:os'
 import { protocolInstruction } from './protocol.ts'
 import { pluginRoot } from '../plugin-root.ts'
+import { readConfig } from '../config-store.ts'
 
 /** 换人档位：不换 / A1 只换脸 / A2 换脸+身材 / A3 全身含姿态。 */
 export type PersonMode = 'none' | 'A1' | 'A2' | 'A3'
@@ -35,14 +36,30 @@ export interface ReverseOptions {
   person?: PersonMode
   /** 服装档位。 */
   clothing?: ClothingMode
-  /** B2 前提：用户确认目标人物图里能看清服装。 */
+  /**
+   * 本次反推**带了服饰参考图**（图 2）。
+   *
+   * `true` = 态 2：反推模型当场能看见衣物，直接把款式/颜色/面料写成文字落进 1.4 段，
+   * 生图阶段不再为服饰贴图；`false`/缺省 = 态 1，写「取自参考图 1」（生图时他贴的目标人物图）。
+   *
+   * **只由宿主按实际收到的图片张数置位**，浏览器不能自己声明（见 `reverse/generate.ts`）。
+   */
+  clothingRef?: boolean
+  /** B2 态 1 的前提：用户确认目标人物图里能看清服装（态 2 下无意义，模型自己看得见）。 */
   clothingVisible?: boolean
   /** B3 自填描述（需含款式/颜色/面料/领型/下摆）。 */
   clothingText?: string
-  /** 姿态档位（仅 A2/A3 有效）。 */
+  /** 姿态档位（仅 A2 可选；A3 自带「姿态取自参考图」）。 */
   pose?: PoseMode
   /** C3 自填姿态。 */
   poseText?: string
+  /**
+   * 本次反推**带了姿态参考图**（图 3）。
+   *
+   * `true` = 态 2：反推模型看图把重心/躯干/四肢/视线写成文字落进姿态句；
+   * `false`/缺省 = 态 1，姿态归属「参考图 1」。同样只由宿主按实际图片数置位。
+   */
+  poseRef?: boolean
   /** 重绘强度。 */
   redraw?: RedrawMode
   /** 锁脸强度。 */
@@ -131,29 +148,36 @@ const LOCK_SENTENCES: Record<LockStrength, string> = {
     '面部与头部完全由参考图 1 决定：禁止依据文字描述重新设计任何面部特征；若文字描述与参考图 1 冲突，一律以参考图 1 为准，删除冲突的文字。',
 }
 
-/** A1 的 6 段追加（P65-66 原文）。 */
-const A1_CONSTRAINTS = [
-  '必须保留：① 面部 100% 取自参考图 1，不得二次创作五官；② 原图的构图、机位、景别、光源方向与色温；③ 原图的服装款式、背景与道具。',
-  '严格禁止：改动脸型与五官比例、替换成第二张脸、按文字描述重新设计面部、过度磨皮抹掉皮肤纹理与辨识特征。',
-]
+/** A1 的 6 段禁止项（P66 原文，与服装档位无关，恒发）。 */
+const A1_FORBID =
+  '严格禁止：改动脸型与五官比例、替换成第二张脸、按文字描述重新设计面部、过度磨皮抹掉皮肤纹理与辨识特征。'
 
-/** A2 的 6 段追加（P80-81 原文）。 */
-const A2_CONSTRAINTS = [
-  '必须保留：身形比例取自参考图 1，服装款式与图案保持原图不变。',
-  '冲突让步：服装合身度可让步（允许按参考图 1 身材出现自然松紧与褶皱），服装款式与图案不让步。',
-]
 
-/** A3 的 6 段追加（P100-101 原文）。 */
-const A3_CONSTRAINTS = [
-  '必须保留：姿态与肢体关系取自参考图 1；画幅比例、机位高度、光源方向保持原图。',
-  '冲突让步：构图位置可让步（允许人物在画幅内移动、允许裁掉部分肢体末端），姿态不让步；光效可让步（允许为照亮姿态小幅调整灯位与光比），面部结构不让步。',
-]
 
-/** 取 / 不取清单标准句式（P111、P115 原文）。 */
-const TAKE_LIST =
-  '取自参考图 1：① 面部结构与五官形状；② 脸型、骨相、下颌线；③ 肤色与皮肤质感；④ 发际线与可辨识的痣、疤等特征；⑤【A2 起】身材比例与体态；⑥【A3 起】整体姿态与肢体关系。'
-const NOT_TAKE_LIST =
-  '不取自参考图 1：① 服装款式、面料与图案；② 背景、道具与环境；③ 光源方向、光比与色温；④ 镜头焦段、机位高度与景别；⑤ 色调与后期风格；⑥ 妆容类型（妆感按原图，五官按参考图 1）。'
+/* 取 / 不取清单（P111、P115 原文）改成**按档位生成** —— 原来是一段常量，
+   B2/B3 与 A2+C2 时会出现「不取自参考图 1：① 服装…」却同时要求「服装取自参考图 1」
+   这种自相矛盾（2026-11-16 修）。 */
+
+/** 取自清单：A1 只到 ④；A2 加 ⑤；A3 加 ⑥。 */
+function takeList(tier: PersonMode): string {
+  const base = '取自参考图 1：① 面部结构与五官形状；② 脸型、骨相、下颌线；③ 肤色与皮肤质感；④ 发际线与可辨识的痣、疤等特征'
+  if (tier === 'A1') return `${base}。`
+  if (tier === 'A2') return `${base}；⑤ 身材比例与体态。`
+  return `${base}；⑤ 身材比例与体态；⑥ 整体姿态与肢体关系。`
+}
+
+/**
+ * 不取清单。
+ * @param clothing - 服装档位：B2 时服装**不再**属于「不取自参考图」，必须撤掉第 ① 条，
+ *   否则和 1.4 段的「服装取自参考图 1」直接对打。
+ */
+function notTakeList(clothing: ClothingMode): string {
+  const rest = '② 背景、道具与环境；③ 光源方向、光比与色温；④ 镜头焦段、机位高度与景别；⑤ 色调与后期风格；⑥ 妆容类型（妆感按原图，五官按参考图 1）。'
+  if (clothing === 'B2') {
+    return `不取自参考图 1：${rest}（**服装已改由 1.4 段决定**，不要写「服装按原图」这类句子）`
+  }
+  return `不取自参考图 1：① 服装款式、面料与图案；${rest}`
+}
 
 /** 冲突优先级（P135 原文）。 */
 const PRIORITY =
@@ -170,56 +194,178 @@ const REDRAW_TEXT: Record<RedrawMode, string> = {
   D3: '仅锁定身份（脸）、大体姿态与整体影调，其余背景、道具、细节允许重新组织；不追求逐像素还原，追求同一组拍摄条件下的另一张成片。',
 }
 
+/* ============================================================ 服装 B 组 / 姿态 C 组（两态）
+
+   老板 2026-11-16 拍板的口径 —— 这次修的核心就是它：
+
+   · **态 1（反推时没给额外图）**：B2 服装 / C2 姿态写「取自参考图 1」。参考图 1 是他
+     **生图时**贴的那张目标人物图；反推阶段系统看不到它，所以只能写归属句，让生图模型取。
+   · **态 2（反推时给了服饰图 / 姿态图）**：反推模型当场能看见，于是把衣物 / 姿态
+     **写成具体文字**落进 1.4 / 1.3 段，提示词自包含；生图阶段不再为这两项贴图。
+
+   为什么原来写成「参考图（即本图）」：2026-11-08 删「生图时带原图」开关时，把规范原文的
+   「参考图 1」误改成「本图」——「本图」就是反推的那张原图，于是 B2 ≡ B1、C2 ≡ C1，
+   两个档位选了等于没选。这次按 `person-replace-spec.md` §B2/§C2 原文恢复。
+
+   级联（一并修，否则提示词自相矛盾）：
+   · B2/B3 时，6 段身份锁里「服装款式照原图」必须改口（{@link identityConstraints}）；
+   · B2 时，「不取自参考图 1：① 服装…」这一条必须撤掉（{@link notTakeList}）；
+   · 姿态取自参考图（A3 自带 / A2+C2）时，默认锁「姿态」必须撤掉，否则「必须原样保留姿态」
+     和「姿态取自参考图 1」直接对打（`locksBlock`）。 */
+
+/** B1 正面句。 */
+const B1_LINE =
+  '服装：款式、领型、袖型、下摆长度、面料与图案完全按原图，不改颜色、不加配饰；允许因参考图的身形出现自然的合身度与褶皱差异。'
+
+/** B2 态 1：归属「参考图 1」（生图时贴的目标人物图）。 */
+const B2_REF_LINE =
+  '服装：款式、面料、图案与配色取自参考图 1；保留原图的服装在画面中的占比、走向与光影关系，仅替换具体款式。'
+
+/** B2 态 1 降级：用户没确认那张图能看清服装，按 B1 口径处理。 */
+const B2_UNKNOWN_LINE =
+  '服装：用户未确认目标图中能看清服装，按 B1 口径处理——款式、领型、袖型、下摆长度、面料与图案完全按原图，不改颜色、不加配饰；允许因参考图的身形出现自然的合身度与褶皱差异。'
+
+/** B2 态 2：看图写文字，禁止写归属句。 */
+const B2_VISION_LINE =
+  '服装：依据**随本消息附上的服饰参考图**把你看到的衣物写成具体文字——款式、颜色、面料、领型、袖型、下摆长度与图案逐项写清，落进 1.4 段；穿着状态（在画面中的占比、走向、受光与褶皱）按原图。**正文里不要指向任何附加图**（不要写「见参考图」「图里那件」这类句子），服饰必须是能独立成像的具体描述；若那张图看不清衣物，按原图服装写，并在 6 段注明「服饰参考图信息不足」。'
+
+/** 服装句（两态 + 自填）。 */
+function clothingLine(options: ReverseOptions): string {
+  const clothing = options.clothing ?? 'B1'
+  if (clothing === 'B2') {
+    if (options.clothingRef === true) return B2_VISION_LINE
+    return options.clothingVisible === true ? B2_REF_LINE : B2_UNKNOWN_LINE
+  }
+  if (clothing === 'B3') {
+    const text = typeof options.clothingText === 'string' ? options.clothingText.trim() : ''
+    return text === ''
+      ? '服装：用户选择自填但未提供内容——在 1.4 服装段留出明确占位并标注「需补充款式/颜色/面料/领型/下摆」。'
+      : `服装：${text}（须含款式/颜色/面料/领型/下摆五项）；服装完整覆盖躯干与四肢，贴合但不紧绷，面料有真实的褶皱与垂坠感。与身材冲突时以合身度让步、款式不让步。`
+  }
+  return B1_LINE
+}
+
 /**
- * 姿态三档（仅 A2/A3 可选，P185-187 原文）。
+ * 姿态是否「跟参考图」。
  *
- * C2 只有一种写法：姿态取自「参考图（即本图）」。原来还有个「带原图 → 参考图 2」的
- * 分支，2026-11-08 随「生图时带原图」开关一起删掉 —— 生图阶段不再有第二张图。
+ * A3 全称就是「全身含姿态」，姿态取自参考图是档位自带的；A2 只有选 C2 才跟。
+ * 这条判断同时被 `poseLine`、`identityConstraints`、`locksBlock` 和界面用，
+ * 所以导出（模板只读，不产生副作用）。
  */
-function poseLine(pose: PoseMode, poseText: string): string {
-  if (pose === 'C2') {
-    return '姿态：整体姿态、身体重心、四肢角度与手部动作取自参考图（即本图），保持原图机位高度与视线方向。'
+export function poseFollowsReference(options: ReverseOptions): boolean {
+  const person = options.person ?? 'none'
+  if (person === 'A3') return true
+  if (person === 'A2') return (options.pose ?? 'C1') === 'C2'
+  return false
+}
+
+/**
+ * 姿态句（两态 + C3 自填）。
+ * @returns 空串 = 这一档不写姿态句（A1 / 不换人 / 姿态完全按原图之外的档位由 A 组覆盖）。
+ */
+function poseLine(options: ReverseOptions): string {
+  const person = options.person ?? 'none'
+  const pose = options.pose ?? 'C1'
+  const text = typeof options.poseText === 'string' ? options.poseText.trim() : ''
+
+  if (person === 'A2' && pose === 'C3') {
+    const body = text === '' ? '（用户未填写，按原图姿态）' : text
+    return `姿态：${body}；身体重心、躯干朝向、双臂动作与视线按上述描述执行。与参考图冲突时以自填为准。`
   }
-  if (pose === 'C3') {
-    const text = poseText.trim() === '' ? '（用户未填写，按原图姿态）' : poseText.trim()
-    return `姿态：${text}；身体重心、躯干朝向、双臂动作与视线按上述描述执行。与参考图冲突时以自填为准。`
+  if (!poseFollowsReference(options)) {
+    return person === 'A2'
+      ? '姿态：姿态、重心与四肢角度完全按原图；仅身材取自参考图，不改变肢体关系。'
+      : ''
   }
-  return '姿态：姿态、重心与四肢角度完全按原图；仅身材取自参考图，不改变肢体关系。'
+  if (options.poseRef === true) {
+    return '姿态：依据**随本消息附上的姿态参考图**把你看到的姿态写成具体文字——身体重心、躯干朝向、四肢角度、手部动作与视线方向逐项写清；机位高度、画幅与景别按原图。**正文里不要指向任何附加图**（不要写「见参考图」「图里那个姿势」这类句子）；若那张图只拍到半身，不写看不到的下半身姿态。'
+  }
+  return '姿态：整体姿态、身体重心、四肢角度与手部动作取自参考图 1，保持原图机位高度与视线方向。'
+}
+
+/**
+ * 6 段身份锁 + 让步表（按服装 / 姿态档位**级联改写**）。
+ *
+ * 为什么必须级联：A1/A2 的身份锁原文都写着「服装款式保持原图不变」，A3 写着
+ * 「姿态取自参考图 1」。B2/B3 或姿态取自参考图时，这些句子会和新口径正面冲突，
+ * 模型只能二选一 —— 等于随机丢掉一个约束（2026-11-16 修）。
+ */
+function identityConstraints(options: ReverseOptions): string[] {
+  const tier = options.person ?? 'none'
+  const clothing = options.clothing ?? 'B1'
+  const clothingOverridden = clothing !== 'B1'
+  const poseRef = poseFollowsReference(options)
+  const poseFromImage = options.poseRef === true
+  const poseKeep = poseRef
+    ? poseFromImage
+      ? '姿态与肢体关系按 1.2 段的文字描述（由姿态参考图观察得到）'
+      : '姿态与肢体关系取自参考图 1'
+    : ''
+
+  if (tier === 'A1') {
+    const keep = clothingOverridden
+      ? '必须保留：① 面部 100% 取自参考图 1，不得二次创作五官；② 原图的构图、机位、景别、光源方向与色温；③ 原图的背景与道具（**服装不在此列**，按 1.4 段执行，不要写「服装按原图」）。'
+      : '必须保留：① 面部 100% 取自参考图 1，不得二次创作五官；② 原图的构图、机位、景别、光源方向与色温；③ 原图的服装款式、背景与道具。'
+    return [keep, A1_FORBID]
+  }
+
+  if (tier === 'A2') {
+    const keepHead = poseKeep === '' ? '' : `${poseKeep}；`
+    const keep = clothingOverridden
+      ? `必须保留：${keepHead}身形比例取自参考图 1；服装按 1.4 段口径（**不要写「服装款式与图案保持原图不变」**）。`
+      : `必须保留：${keepHead}身形比例取自参考图 1，服装款式与图案保持原图不变。`
+    const yieldLine = clothingOverridden
+      ? '冲突让步：服装合身度可让步（允许按参考图 1 身材出现自然松紧与褶皱）；服装款式按 1.4 段落实（不写「服装款式不让步」）。'
+      : '冲突让步：服装合身度可让步（允许按参考图 1 身材出现自然松紧与褶皱），服装款式与图案不让步。'
+    return [keep, yieldLine]
+  }
+
+  // A3
+  const keep = poseFromImage
+    ? '必须保留：姿态与肢体关系按 1.2 段的文字描述（由姿态参考图观察得到）；画幅比例、机位高度、光源方向保持原图。'
+    : '必须保留：姿态与肢体关系取自参考图 1；画幅比例、机位高度、光源方向保持原图。'
+  const yieldLine = poseFromImage
+    ? '冲突让步：构图位置可让步（允许人物在画幅内移动、允许裁掉部分肢体末端），姿态按 1.2 段文字不让步；光效可让步（允许为照亮姿态小幅调整灯位与光比），面部结构不让步。'
+    : '冲突让步：构图位置可让步（允许人物在画幅内移动、允许裁掉部分肢体末端），姿态不让步；光效可让步（允许为照亮姿态小幅调整灯位与光比），面部结构不让步。'
+  return [keep, yieldLine]
+}
+
+/**
+ * 多图分工说明：只有态 2 才发。
+ *
+ * 为什么必须点名分工：反推模型看到 2–3 张图时会把附加图里的人物、场景、光影一起揉进
+ * 主体描述（实测很常见）。这里把「每张图只能取什么、不许写归属句」写死。
+ */
+function multiImageBlock(options: ReverseOptions): string {
+  const clothingRef = options.clothingRef === true && (options.clothing ?? 'B1') === 'B2'
+  const poseRef = options.poseRef === true && poseFollowsReference(options)
+  if (!clothingRef && !poseRef) return ''
+  const lines: string[] = ['【多图分工】（这次反推给了不止一张图，别搞混）']
+  lines.push('· 第一张图＝原图（被反推的素材）：构图、机位、景别、光效、场景、背景与道具一律以它为准。')
+  if (clothingRef) {
+    lines.push('· 附带的**服饰参考图**：只取衣物信息（款式 / 颜色 / 面料 / 领型 / 袖型 / 下摆 / 图案），图里的人物、场景、光影一律不要写进结果。')
+  }
+  if (poseRef) {
+    lines.push('· 附带的**姿态参考图**：只取姿态信息（重心 / 躯干朝向 / 四肢角度 / 手部动作 / 视线），图里的人物、场景、光影一律不要写进结果。')
+  }
+  lines.push('· 服饰与姿态必须以**文字描述**出现在正文里；不要用编号或「参考图」指代附加图（那是给生图模型的，它看不到这些图）。')
+  return lines.join('\n')
 }
 
 /** 组装换人 + 服装 + 姿态 + 重绘那一大块。 */
 function personBlock(options: ReverseOptions): string {
   const person = options.person ?? 'none'
-  const clothing = options.clothing ?? 'B1'
   const redraw = options.redraw ?? 'D2'
   const lock = options.lockStrength ?? 'medium'
   const age = typeof options.ageText === 'string' && options.ageText.trim() !== '' ? options.ageText.trim() : '成年'
 
   const lines: string[] = []
 
-  // ---- 服装（三档独立于 A 组，P161）
-  // B2 只有一种写法：服装取自「参考图（即本图）」。原「带原图 → 参考图 2」分支随
-  // 2026-11-08 的开关删除一并去掉。
-  let clothingLine: string
-  if (clothing === 'B2') {
-    const visible = options.clothingVisible === true
-    clothingLine = visible
-      ? '服装：款式、面料、图案与配色取自参考图（即本图）；保持服装在画面中的占比、走向与光影关系，仅替换具体款式。'
-      : '服装：用户未确认目标图中能看清服装，按 B1 口径处理——款式、领型、袖型、下摆长度、面料与图案完全按原图，不改颜色、不加配饰；允许因的身形而出现自然的合身度与褶皱差异。'
-  } else if (clothing === 'B3') {
-    const text = typeof options.clothingText === 'string' ? options.clothingText.trim() : ''
-    clothingLine = text === ''
-      ? '服装：用户选择自填但未提供内容——在 1.4 服装段留出明确占位并标注「需补充款式/颜色/面料/领型/下摆」。'
-      : `服装：${text}（须含款式/颜色/面料/领型/下摆五项）；服装完整覆盖躯干与四肢，贴合但不紧绷，面料有真实的褶皱与垂坠感。与身材冲突时以合身度让步、款式不让步。`
-  } else {
-    clothingLine = '服装：款式、领型、袖型、下摆长度、面料与图案完全按原图，不改颜色、不加配饰；允许因参考图的身形出现自然的合身度与褶皱差异。'
-  }
-
   if (person === 'none') {
     lines.push(
       '【本次不换人】不做身份替换：人物按原图描述，不写「取自参考图」这类归属句，也不要写锁脸句。',
     )
-    lines.push(clothingLine)
+    lines.push(clothingLine(options))
     lines.push(`重绘强度（6 段要体现）：${REDRAW_TEXT[redraw]}`)
     return lines.join('\n')
   }
@@ -227,17 +373,20 @@ function personBlock(options: ReverseOptions): string {
   // ---- A 组
   const tier = person
   lines.push(`【换人档位 · ${tier}】按下面口径重写 0–6 六段，其余段落保持原图内容。`)
+  const poseFromImage = options.poseRef === true && poseFollowsReference(options)
   lines.push(
     tier === 'A1'
       ? '1 段重排为：1.1 身份 / 1.2 身形 / 1.3 站位与视线 / 1.4 服装 / 1.5 神情与道具；删掉 1.1 里全部五官描述，换成锁脸句。'
       : tier === 'A2'
         ? '1 段重排为：1.1 身份 / 1.2 身形 / 1.3 站位与视线 / 1.4 服装 / 1.5 神情与道具；1.1 删五官改锁脸句，1.2 身形改为取自参考图 1，**删掉三围/罩杯/腿长比例等具体数字**。'
-        : '1 段重排为：1.1 身份 / 1.2 身形与姿态 / 1.3 站位与视线 / 1.4 服装 / 1.5 神情与道具；1.1 删五官改锁脸句，1.2/1.3 的姿态整体替换为取自参考图 1，删掉原姿态描述。',
+        : poseFromImage
+          ? '1 段重排为：1.1 身份 / 1.2 身形与姿态 / 1.3 站位与视线 / 1.4 服装 / 1.5 神情与道具；1.1 删五官改锁脸句，1.2/1.3 的姿态按姿态参考图写成具体文字，删掉原姿态描述。'
+          : '1 段重排为：1.1 身份 / 1.2 身形与姿态 / 1.3 站位与视线 / 1.4 服装 / 1.5 神情与道具；1.1 删五官改锁脸句，1.2/1.3 的姿态整体替换为取自参考图 1，删掉原姿态描述。',
   )
   lines.push(`1.1 段首句必须写（强度：${lock === 'short' ? '短' : lock === 'strong' ? '强' : '中'}）：${LOCK_SENTENCES[lock]}`)
   lines.push(`年龄口径：${age}；只写量级词，不写具体生日或年龄数字细节。`)
-  lines.push(TAKE_LIST)
-  lines.push(NOT_TAKE_LIST)
+  lines.push(takeList(tier))
+  lines.push(notTakeList(options.clothing ?? 'B1'))
 
   if (tier === 'A2' || tier === 'A3') {
     lines.push(
@@ -246,21 +395,21 @@ function personBlock(options: ReverseOptions): string {
   }
   if (tier === 'A3') {
     lines.push(
-      '3 段末必须追加：取景以「完整呈现参考图的姿态」为准：画幅比例、机位高度与景别保持原图，允许人物在画幅内小幅位移与取景范围微调，不得为了凑构图而改变姿态。',
+      poseFromImage
+        ? '3 段末必须追加：取景以「完整呈现 1.2 段文字描述的姿态」为准：画幅比例、机位高度与景别保持原图，允许人物在画幅内小幅位移与取景范围微调，不得为了凑构图而改变姿态。'
+        : '3 段末必须追加：取景以「完整呈现参考图的姿态」为准：画幅比例、机位高度与景别保持原图，允许人物在画幅内小幅位移与取景范围微调，不得为了凑构图而改变姿态。',
     )
   }
 
-  // ---- C 组（仅 A2/A3）
-  if (tier === 'A2' || tier === 'A3') {
-    lines.push(poseLine(options.pose ?? 'C1', options.poseText ?? ''))
-  }
+  // ---- C 组（仅 A2 可选；A3 的姿态已由档位自带）
+  const pose = poseLine(options)
+  if (pose !== '') lines.push(pose)
 
-  lines.push(clothingLine)
+  lines.push(clothingLine(options))
 
-  // ---- 6 段身份锁
-  const constraints = tier === 'A1' ? A1_CONSTRAINTS : tier === 'A2' ? A2_CONSTRAINTS : A3_CONSTRAINTS
+  // ---- 6 段身份锁（按服装 / 姿态级联改写）
   lines.push('6 段必须追加（3–4 条身份锁 + 让步表）：')
-  for (const line of constraints) lines.push(`· ${line}`)
+  for (const line of identityConstraints(options)) lines.push(`· ${line}`)
   lines.push(`· ${PRIORITY}`)
   lines.push(`· 6.4 写一致性验收：${ACCEPTANCE}`)
 
@@ -339,8 +488,31 @@ function nsfwBlock(tier: 'L1' | 'L2' | 'L3'): string {
 
 /* ============================================================ 通用：锁定 / 卡片 / 额外要求 */
 
-function locksBlock(locks: string[]): string {
-  return `【锁定】以下维度必须原样保留，并在 6-约束条件里列为「必须保留」：${locks.join('、')}。`
+/**
+ * 锁定维度。
+ *
+ * **级联**：锁定清单里如果有「服装」而 B 组已经不是 B1，或者有「姿态」而姿态取自参考图，
+ * 这两条必须撤掉 —— 否则同一份 prompt 里会同时出现「必须原样保留姿态」和
+ * 「姿态取自参考图 1」，模型只能随机听一条（2026-11-16 修）。
+ */
+function locksBlock(locks: string[], options: ReverseOptions): string {
+  const clothing = options.clothing ?? 'B1'
+  const poseRef = poseFollowsReference(options)
+  const dropped: string[] = []
+  const kept = locks.filter((dimension) => {
+    if (dimension === '服装' && clothing !== 'B1') {
+      dropped.push('服装（改由 1.4 段决定）')
+      return false
+    }
+    if (dimension === '姿态' && poseRef) {
+      dropped.push(`姿态（改由 ${options.poseRef === true ? '姿态参考图的文字描述' : '参考图 1'} 决定）`)
+      return false
+    }
+    return true
+  })
+  if (kept.length === 0) return ''
+  const tail = dropped.length === 0 ? '' : `（已自动撤下：${dropped.join('、')}，那几项由档位决定，不能同时锁原图）`
+  return `【锁定】以下维度必须原样保留，并在 6-约束条件里列为「必须保留」：${kept.join('、')}。${tail}`
 }
 
 function cardsBlock(cards: Array<{ name: string; why: string; fragment?: string }>): string {
@@ -357,10 +529,19 @@ function cardsBlock(cards: Array<{ name: string; why: string; fragment?: string 
    A/B/C/D → 卡片 → 额外要求 → NSFW → 方言。 */
 
 export function instructionsOf(options: ReverseOptions): string {
-  const blocks: string[] = [HARD_RULES, personBlock(options)]
+  const blocks: string[] = []
+
+  // 多图分工必须排在口径最前面：模型先知道「哪张图只能取什么」，后面的 A/B/C 才有意义。
+  const multi = multiImageBlock(options)
+  if (multi !== '') blocks.push(multi)
+
+  blocks.push(HARD_RULES, personBlock(options))
 
   const locks = options.locks ?? []
-  if (locks.length > 0) blocks.push(locksBlock(locks))
+  if (locks.length > 0) {
+    const block = locksBlock(locks, options)
+    if (block !== '') blocks.push(block)
+  }
 
   const cards = options.cards ?? []
   if (cards.length > 0) blocks.push(cardsBlock(cards))
@@ -393,6 +574,130 @@ async function readTextSafe(file: string): Promise<string> {
     return await readFile(file, 'utf8')
   } catch {
     return ''
+  }
+}
+
+/* ------------------------------------------------------------------ 技能目录
+
+   老板 2026-11-16：「反推提示词是不是用了那个技能？我想改为可配置，技能升级了
+   不至于要改代码」。
+
+   改造前写死了三处：目录名 `image-prompt-reverse`、两个 references 文件名、
+   技能根目录只认 `DSH_HOME`。现在：
+
+   1. **目录可配**（`config.json` 的 `reverseSkillDir`，留空＝默认目录，支持绝对路径）；
+   2. **references 自动扫**：`references/*.md` 按文件名排序全进 system，技能新增
+      参考文件不必改插件；
+   3. **状态可见**：`skillStatus()` 给 health 与面板角标（目录、文件数、字节、mtime），
+      技能缺失不再静默退化。 */
+
+/** 默认技能目录名。 */
+const DEFAULT_SKILL_DIR = 'image-prompt-reverse'
+
+/**
+ * 自检用的目录覆盖。
+ *
+ * 存在的理由：目录解析要读用户 `config.json`，而 `rules-check` 必须确定性 ——
+ * 不能因为老板本机改了配置就让断言飘。生产路径不会设它。
+ */
+let skillDirOverride: string | undefined
+
+/** 只在自检里用：把技能目录钉死（传 `undefined` 复位）。 */
+export function setSkillDirOverrideForTests(dir: string | undefined): void {
+  skillDirOverride = dir
+}
+
+/** 技能目录解析结果。 */
+export interface SkillResolution {
+  /** 绝对路径。 */
+  dir: string
+  /** 来源：配置 / 默认 / 自检覆盖。 */
+  source: 'config' | 'default' | 'test'
+}
+
+/** 解析技能目录（每次反推都重新解析 —— 改配置无需重启）。 */
+export async function resolveSkillDir(): Promise<SkillResolution> {
+  if (skillDirOverride !== undefined) return { dir: skillDirOverride, source: 'test' }
+  let configured = ''
+  try {
+    const config = await readConfig()
+    configured = config.settings.reverseSkillDir.trim()
+  } catch {
+    // 配置读不到不是反推的硬失败：回落到默认技能目录。
+    configured = ''
+  }
+  if (configured !== '') {
+    return {
+      dir: path.isAbsolute(configured) ? configured : path.join(skillsRoot(), configured),
+      source: 'config',
+    }
+  }
+  return { dir: path.join(skillsRoot(), DEFAULT_SKILL_DIR), source: 'default' }
+}
+
+/** 技能里的一个文件。 */
+export interface SkillFile {
+  /** 相对技能目录的路径，如 `SKILL.md` / `references/prompt-template.md`。 */
+  name: string
+  /** 文件正文。 */
+  text: string
+  /** 字节数（界面只显示量级，不需要精确到字符）。 */
+  bytes: number
+}
+
+/**
+ * 读技能正文：`SKILL.md` + `references/*.md`（按文件名排序）。
+ *
+ * 为什么不再写死那两个文件名：技能升级会增删 references，写死就等于「技能升级了
+ * 插件却还在读旧文件」。现在技能里多一个 `references/xxx.md` 会自动进 system。
+ */
+async function readSkillFiles(dir: string): Promise<SkillFile[]> {
+  const files: SkillFile[] = []
+  const skill = await readTextSafe(path.join(dir, 'SKILL.md'))
+  if (skill !== '') files.push({ name: 'SKILL.md', text: skill, bytes: Buffer.byteLength(skill, 'utf8') })
+
+  let names: string[] = []
+  try {
+    names = (await readdir(path.join(dir, 'references')))
+      .filter((name) => name.toLowerCase().endsWith('.md'))
+      .sort()
+  } catch {
+    names = []
+  }
+  for (const name of names) {
+    const text = await readTextSafe(path.join(dir, 'references', name))
+    if (text === '') continue
+    files.push({ name: `references/${name}`, text, bytes: Buffer.byteLength(text, 'utf8') })
+  }
+  return files
+}
+
+/** 技能状态（health 与面板角标共用；永不抛错）。 */
+export interface SkillStatus extends SkillResolution {
+  /** `SKILL.md` 读到了就算就位。 */
+  ready: boolean
+  files: Array<{ name: string; bytes: number }>
+  totalBytes: number
+  /** `SKILL.md` 的 mtime（毫秒）；拿不到就是 0。 */
+  updatedAt: number
+}
+
+/** 读技能状态。 */
+export async function skillStatus(): Promise<SkillStatus> {
+  const resolution = await resolveSkillDir()
+  const files = await readSkillFiles(resolution.dir)
+  let updatedAt = 0
+  try {
+    updatedAt = (await stat(path.join(resolution.dir, 'SKILL.md'))).mtimeMs
+  } catch {
+    updatedAt = 0
+  }
+  return {
+    ...resolution,
+    ready: files.some((file) => file.name === 'SKILL.md'),
+    files: files.map((file) => ({ name: file.name, bytes: file.bytes })),
+    totalBytes: files.reduce((sum, file) => sum + file.bytes, 0),
+    updatedAt,
   }
 }
 
@@ -438,10 +743,10 @@ async function catalogText(): Promise<string> {
 }
 
 /**
- * 组 system：技能正文 + 输出模板 + 分类学 + 卡片库 + 本次口径 + 输出格式。
+ * 组 system：技能正文 + references + 卡片库 + 本次口径 + 输出格式。
  *
- * 技能是**用户级**的（`~/.dsh/skills/image-prompt-reverse/`），不是插件自带的 ——
- * 老板改技能，反推质量跟着变，这是刻意设计。
+ * 技能是**用户级**的（默认 `~/.dsh/skills/image-prompt-reverse/`，可配）—— 老板改技能，
+ * 反推质量跟着变，这是刻意设计（2026-11-16 起进一步把目录与 references 都做成动态的）。
  *
  * 两处顺序是有讲究的：
  *   · **输出格式放最后** —— 实测模型对「最近的一条指令」遵守率最高；2026-11-07
@@ -449,15 +754,14 @@ async function catalogText(): Promise<string> {
  *   · **口径在格式之前** —— 口径是「写什么」，格式是「怎么排版」，后者收尾。
  */
 export async function buildSystem(options: ReverseOptions): Promise<string> {
-  const root = path.join(skillsRoot(), 'image-prompt-reverse')
-  const skill = await readTextSafe(path.join(root, 'SKILL.md'))
-  const template = await readTextSafe(path.join(root, 'references', 'prompt-template.md'))
-  const taxonomy = await readTextSafe(path.join(root, 'references', 'image-type-taxonomy.md'))
+  const { dir } = await resolveSkillDir()
+  const skillFiles = await readSkillFiles(dir)
 
   const parts: string[] = []
-  if (skill !== '') parts.push(skill)
-  if (template !== '') parts.push('---\n\n' + template)
-  if (taxonomy !== '') parts.push('---\n\n' + taxonomy)
+  for (const file of skillFiles) {
+    // SKILL.md 领头不占分隔线，references 各自以 --- 起头（排版与升级前一致）。
+    parts.push(file.name === 'SKILL.md' ? file.text : '---\n\n' + file.text)
+  }
 
   const catalog = await catalogText()
   if (catalog !== '') parts.push('---\n\n' + catalog)
@@ -470,8 +774,7 @@ export async function buildSystem(options: ReverseOptions): Promise<string> {
   return parts.join('\n\n')
 }
 
-/** 技能是否就位（界面用它提示「技能缺失，反推效果会退化」）。 */
+/** 技能是否就位（保留旧导出，界面/自检仍在用）。 */
 export async function skillReady(): Promise<boolean> {
-  const file = path.join(skillsRoot(), 'image-prompt-reverse', 'SKILL.md')
-  return (await readTextSafe(file)) !== ''
+  return (await skillStatus()).ready
 }

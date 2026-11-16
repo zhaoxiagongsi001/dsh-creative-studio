@@ -116,7 +116,7 @@ scripts/                    构建 + 5 套自检 + 预览 + 实测
 
 Q5 拍板沿用原目录，所以合并后**老板已有的历史图、配置、草稿全部照常可读**。
 
-反推的 system prompt 依赖**用户级技能** `~/.dsh/skills/image-prompt-reverse/`（SKILL.md + 两份 references），改技能会改变反推质量，这是刻意设计。
+反推的 system prompt 依赖**用户级技能**（默认 `~/.dsh/skills/image-prompt-reverse/`，改技能会改变反推质量，这是刻意设计）。技能目录可在「连接配置 → 反推技能目录」里改；每次反推都会重新扫 `SKILL.md` + `references/*.md`，技能升级新增参考文件不必改插件。反推面板上有技能角标，显示实际加载了几个文件、什么时候更新的。
 
 ---
 

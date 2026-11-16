@@ -118,7 +118,7 @@ check('docs/person-replace-spec.md 存在', existsSync(path.join(root, 'docs/per
 {
   const src = await readText('src/reverse/generate.ts')
   const atRoute = src.indexOf('const route = routeOf(contexts, payload)')
-  const atSave = src.indexOf("refs = await saveImages([{ data: image.bytes")
+  const atSave = src.indexOf('refs = await saveImages(')
   check(
     '副作用顺序：模型路由检查早于写附件',
     atRoute > 0 && atSave > 0 && atRoute < atSave,

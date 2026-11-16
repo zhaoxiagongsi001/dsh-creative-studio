@@ -560,6 +560,10 @@ function emitHostBundle(entryId) {
     'parseReverseOutput', 'inferType', 'matchCards',
     // 规则拼装（纯函数）：给 rules-check 断言每种档位组合都拼出了规范要求的原文句子。
     'instructionsOf',
+    // 反推 system 组装 + 技能状态（2026-11-16）：技能可配置化之后，rules-check 要在
+    // 临时目录里造技能、断言「SKILL.md + references/*.md 全被读进来、技能缺失不抛错」，
+    // 所以 buildSystem / skillStatus / 测试用目录覆盖都得出到产物里。
+    'buildSystem', 'skillStatus', 'setSkillDirOverrideForTests',
     // 反推状态的本地持久化（localStorage）收敛函数与键名：给 persist-check 断言
     // 「手改过 / 旧版本写脏 / 超大的存档一律被收敛成能用的值」，以及键名不许悄悄改
     // —— 改键名等于所有老存档作废，必须是一条会引起注意的改动。

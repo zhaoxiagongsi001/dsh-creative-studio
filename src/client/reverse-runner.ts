@@ -25,7 +25,7 @@ import {
   saveReverseSnapshot,
   type ReverseSnapshotResult,
 } from '../reverse/persist.ts'
-import type { Backend, ReverseOptions } from './types.ts'
+import type { Backend, ReverseImages, ReverseOptions } from './types.ts'
 
 /** 后端单例（与面板共用一份实现）。 */
 const backend: Backend = createHttpBackend()
@@ -164,12 +164,12 @@ export function subscribeRunner(listener: () => void): () => void {
  * 开始一次反推。
  *
  * 幂等：正在跑时再点不会叠加第二个请求（旧实现会，重试越多越慢）。
- * @param image - 源图 data URL。
+ * @param images - 原图必填；服饰 / 姿态参考图可选（只在对应档位下才随请求送出）。
  * @param options - 反推参数。
  */
-export function startReverse(image: string, options: ReverseOptions): void {
+export function startReverse(images: ReverseImages, options: ReverseOptions): void {
   if (current.kind === 'running') return
-  if (image === '') return
+  if (images.source === '') return
 
   const startedAt = Date.now()
   const controller = new AbortController()
@@ -181,7 +181,7 @@ export function startReverse(image: string, options: ReverseOptions): void {
 
   void (async () => {
     try {
-      const result = await backend.reverse(image, options, controller.signal)
+      const result = await backend.reverse(images, options, controller.signal)
       if (controller.signal.aborted) return
       const text = result.text ?? ''
       if (result.ok && text !== '') {

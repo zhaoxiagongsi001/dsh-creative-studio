@@ -39,6 +39,15 @@ export interface Settings {
   extraJson: string
   timeoutSec: number
   outputFormat: OutputFormat
+  /**
+   * 反推用的技能目录（老板 2026-11-16：技能升级后不该改代码）。
+   *
+   * 空串 = 默认 `$DSH_HOME/skills/image-prompt-reverse`。
+   * 支持两种写法：技能名（相对 `$DSH_HOME/skills`，如 `image-prompt-reverse`）
+   * 或绝对路径（技能装在任何地方都能指过去）。目录里的 `SKILL.md` 与 `references/*.md`
+   * 会在每次反推时**重新扫描**，所以技能升级 / 追加文件立刻生效，不必改插件。
+   */
+  reverseSkillDir: string
 }
 
 /** 下发给浏览器的配置视图：字段与 Settings 相同，另加 Key 的两个状态位。 */
@@ -61,6 +70,8 @@ export const CONFIG_VERSION = 1
 /** 超时秒数的允许区间。 */
 export const MIN_TIMEOUT_SEC = 5
 export const MAX_TIMEOUT_SEC = 3600
+/** 反推技能目录的最大长度（够写一个很深的绝对路径）。 */
+export const MAX_REVERSE_SKILL_DIR_CHARS = 260
 
 /** 未配置时的默认值。宿主是权威；客户端 `defaults.ts` 那份只为首帧打底。 */
 export const DEFAULT_SETTINGS: Settings = {
@@ -73,6 +84,8 @@ export const DEFAULT_SETTINGS: Settings = {
   extraJson: '{\n  "background": "opaque",\n  "output_compression": 90,\n  "provider": { "sort": "price" }\n}',
   timeoutSec: 180,
   outputFormat: 'png',
+  // 空串 = 用默认技能目录，行为与升级前完全一致。
+  reverseSkillDir: '',
 }
 
 /**
@@ -140,6 +153,9 @@ export function coerceSettings(raw: unknown): Settings {
     extraJson: typeof source.extraJson === 'string' ? source.extraJson : DEFAULT_SETTINGS.extraJson,
     timeoutSec: timeout,
     outputFormat: isOutputFormat(source.outputFormat) ? source.outputFormat : DEFAULT_SETTINGS.outputFormat,
+    reverseSkillDir: typeof source.reverseSkillDir === 'string'
+      ? source.reverseSkillDir.trim().slice(0, MAX_REVERSE_SKILL_DIR_CHARS)
+      : DEFAULT_SETTINGS.reverseSkillDir,
   }
 }
 
@@ -253,6 +269,21 @@ export function validatePatch(raw: unknown): PatchAcceptance | PatchRejection {
       return { ok: false, code: 'bad-output-format', message: `输出格式只能是 ${OUTPUT_FORMATS.join(' / ')}` }
     }
     patch.outputFormat = source.outputFormat
+  }
+
+  if ('reverseSkillDir' in source) {
+    const value = source.reverseSkillDir
+    if (typeof value !== 'string') {
+      return { ok: false, code: 'bad-skill-dir', message: '技能目录必须是字符串' }
+    }
+    const trimmed = value.trim()
+    if (trimmed.length > MAX_REVERSE_SKILL_DIR_CHARS) {
+      return { ok: false, code: 'bad-skill-dir', message: `技能目录太长（上限 ${MAX_REVERSE_SKILL_DIR_CHARS} 字符）` }
+    }
+    if (/[\r\n]/.test(trimmed)) {
+      return { ok: false, code: 'bad-skill-dir', message: '技能目录不能包含换行' }
+    }
+    patch.reverseSkillDir = trimmed
   }
 
   return { ok: true, patch }

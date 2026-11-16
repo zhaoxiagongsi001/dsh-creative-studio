@@ -45,7 +45,7 @@ import { FORGE_PRESET_NAME, collectConfigSources, collectPatchSources, defaultPa
 import { handleCards, handleReverse, handleActiveModel, routeOf, activeModelOf, decodeDataUrl } from './reverse/generate.ts'
 import { parseReverseOutput } from './reverse/protocol.ts'
 import { inferType, matchCards } from './reverse/infer.ts'
-import { instructionsOf } from './reverse/rules.ts'
+import { instructionsOf, skillStatus, buildSystem, setSkillDirOverrideForTests } from './reverse/rules.ts'
 import { coerceReverseOptions, coerceReverseSnapshot, coerceStoredImage, coerceStudioMode, defaultReverseOptions, REVERSE_IMAGE_KEY, REVERSE_SNAPSHOT_VERSION, REVERSE_STATE_KEY, STUDIO_MODE_KEY } from './reverse/persist.ts'
 // 生图运行态/报错的本地持久化收敛函数（2026-11-15）：与反推那套同形但不共用实现
 // （中断判定窗口不同：反推 6 小时、生图 30 分钟）。从宿主半边导出，供
@@ -146,10 +146,17 @@ export const API = {
    * （2026-10-10 实测踩到：面板里图全裂、`/image/<id>` 回 404 且 content-type 为空。）
    */
   image: '/dsh-creative/image',
-  /** 反推主流程：一张图 + 一组勾选项 → 六段提示词。 */
+  /** 反推主流程：一到三张图（原图 + 可选服饰/姿态参考图）+ 一组勾选项 → 六段提示词。 */
   reverse: '/dsh-creative/reverse',
   /** 反推用的建议卡片库（只读 JSON）。 */
   cards: '/dsh-creative/cards',
+  /**
+   * 反推技能状态（目录、已加载文件、更新时间）。
+   *
+   * 老板 2026-11-16：技能要可配置且**可见** —— 技能升级后能不能被读到，不能让用户靠猜。
+   * 只读，不产生任何副作用。
+   */
+  skill: '/dsh-creative/skill',
   /**
    * 当前 DSH 配置的**聊天模型**（`agentDefaultModel.currentSelection()`）。
    *
@@ -1223,6 +1230,7 @@ async function handleHealth(req: IncomingMessage, res: ServerResponse): Promise<
   const current = await readConfig()
   const index = await readImageIndex()
   const draft = await readPanelDraft()
+  const skill = await skillStatus()
   writeJson(res, 200, {
     ok: true,
     plugin: name,
@@ -1240,7 +1248,32 @@ async function handleHealth(req: IncomingMessage, res: ServerResponse): Promise<
     draftPath: draftFilePath(),
     hasDraft: draft !== undefined,
     draftUpdatedAt: draft?.updatedAt ?? 0,
+    // 反推技能：目录 / 来源 / 文件清单 / 更新时间（技能升级后自查用）。
+    reverseSkill: skill,
   })
+}
+
+/**
+ * `GET /dsh-creative/skill` —— 反推技能状态。
+ *
+ * 只读：不加载技能正文（那是反推时才做的事），只报目录、已加载文件、字节数与 mtime。
+ * 面板用它显示「技能 image-prompt-reverse · 3 文件 · 11-16 17:05」，技能缺失时当场红字，
+ * 不再像改造前那样静默退化成「没有技能也能反推」。
+ */
+async function handleSkill(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (!isLoopbackRequest(req)) {
+    writeJson(res, 403, forbiddenBody())
+    return
+  }
+  if (req.method !== 'GET') {
+    writeJson(res, 405, methodBody(req.method))
+    return
+  }
+  try {
+    writeJson(res, 200, { ok: true, ...await skillStatus() })
+  } catch (error) {
+    writeJson(res, 200, { ok: false, message: error instanceof Error ? error.message : String(error) })
+  }
 }
 
 // -------------------------------------------------------------------- 挂载
@@ -1285,6 +1318,8 @@ export function apply(ctx: HostContextLike): void {
           // 传两个上下文：sctx 有注入服务，插件根 ctx 才有 agentDefaultModel（与 prompt-forge 同款取法）。
           safeRegister(disposers, sctx.webServer, { kind: 'exact', path: API.reverse, handler: (req, res) => handleReverse([sctx, ctx], req, res) }, 'reverse')
           safeRegister(disposers, sctx.webServer, { kind: 'exact', path: API.cards, handler: (req, res) => handleCards(req, res) }, 'cards')
+          // 反推技能状态：面板角标与 health 共用，只读。
+          safeRegister(disposers, sctx.webServer, { kind: 'exact', path: API.skill, handler: (req, res) => handleSkill(req, res) }, 'skill')
           // 界面在反推前就要显示当前聊天模型；传两个上下文，与 /reverse 同款取法。
           safeRegister(disposers, sctx.webServer, { kind: 'exact', path: API.activeModel, handler: (req, res) => handleActiveModel([sctx, ctx], req, res) }, 'active-model')
 
@@ -1316,7 +1351,9 @@ export function apply(ctx: HostContextLike): void {
  * 交给 Explorer 的目标怎么编码，是这个功能里唯一「写错了也不报错、只会安静地打开
  * 另一个东西」的部分（逗号、等号、非 ASCII 三个坑），所以它必须能被离线断言。
  */
-export { explorerTarget, routeOf, activeModelOf, decodeDataUrl, parseReverseOutput, instructionsOf, inferType, matchCards }
+// 反推技能：`scripts/rules-check.mjs` 离线断言「可配置 + 动态扫 references」要用到后三个。
+// ⚠️ 必须与上面合并成**一条** export 语句：宿主手写 bundler 只收集名字、不解析转发来源。
+export { explorerTarget, routeOf, activeModelOf, decodeDataUrl, parseReverseOutput, instructionsOf, inferType, matchCards, buildSystem, skillStatus, setSkillDirOverrideForTests }
 // 反推状态的本地持久化（纯函数，不碰 DOM）：`scripts/persist-check.mjs` 要在 node 里
 // 断言「手改过 / 旧版本写脏的存档不会把面板搞崩」，所以从这里导出。
 export { coerceReverseOptions, coerceReverseSnapshot, coerceStoredImage, coerceStudioMode, defaultReverseOptions, REVERSE_IMAGE_KEY, REVERSE_SNAPSHOT_VERSION, REVERSE_STATE_KEY, STUDIO_MODE_KEY }

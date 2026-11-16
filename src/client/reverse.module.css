@@ -788,3 +788,116 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* ---------------- 反推技能角标（老板 2026-11-16：技能可配、且要看得见） ----------------
+   放在模型 chip 下面一行；技能未就位时走告警色，点了重新检测。 */
+.skillRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 0 0 2px;
+}
+
+.skillChip {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-bg-l2);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 10.5px;
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.skillChip:hover { background: var(--dsw-alias-interactive-bg-hover); }
+
+.skillWarn {
+  border-color: var(--dsw-alias-state-error-primary);
+  color: var(--dsw-alias-state-error-primary);
+}
+
+/* ---------------- 附加参考图槽（B2 服饰图 / 姿态图，老板 2026-11-16） ----------------
+   只有对应档位才出现；传了就把 chip 换成缩略图 + 「反推时写成文字」标记。 */
+.refAdd {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px dashed var(--dsw-alias-border-l3);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.refAdd:hover {
+  border-color: var(--dsw-static-deepseek-300);
+  color: var(--dsw-static-deepseek-700-delete);
+}
+
+.refChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 2px 4px 2px 3px;
+  border-radius: 999px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-bg-l2);
+  max-width: 220px;
+}
+
+.refChip img {
+  display: block;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex: none;
+}
+
+.refChip em {
+  font-style: normal;
+  font-size: 10.5px;
+  color: var(--dsw-alias-label-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.refChip button {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 16px;
+  cursor: pointer;
+}
+
+.refChip button:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.refTip {
+  font-size: 10.5px;
+  color: var(--dsw-alias-label-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 三字标签（服饰图 / 姿态图）：默认 .cl 只有 34px，三字会折行。 */
+.optRow .clWide { width: auto; white-space: nowrap; }

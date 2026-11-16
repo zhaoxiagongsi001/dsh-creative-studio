@@ -93,6 +93,13 @@ export interface PanelConfig {
   /** 超时秒数 */
   timeoutSec: number
   outputFormat: OutputFormat
+  /**
+   * 反推技能目录（老板 2026-11-16：技能升级不该改代码）。
+   *
+   * 空串 = 默认 `$DSH_HOME/skills/image-prompt-reverse`；也可写技能名或绝对路径。
+   * 宿主每次反推都重新扫描该目录的 `SKILL.md` + `references/*.md`。
+   */
+  reverseSkillDir: string
 }
 
 /** 可选生图模型（阶段 4 由 `GET /images/models` 动态拉取）。 */
@@ -464,15 +471,18 @@ export interface Backend {
    */
   importDraft(request: ImportDraftRequest, signal?: AbortSignal): Promise<ImportDraftResult>
   /**
-   * 反推：一张图 + 一组选项 → 六段提示词（`POST /dsh-creative/reverse`）。
+   * 反推：**一到三张图** + 一组选项 → 六段提示词（`POST /dsh-creative/reverse`）。
+   *
+   * 第一张永远是原图；可选再带「服饰参考图」「姿态参考图」—— 反推模型当场把它们的
+   * 角色信息写成文字，生图阶段不再为这两项贴图（老板 2026-11-16 定的口径）。
    *
    * 长操作（实测 10–40 秒）：调用方**必须**传 `signal` 以便用户取消；
-   * 宿主侧另有 90 秒超时兜底，超时回 `code: 'timeout'` 而不是永远 pending。
-   * @param image - data URL（`data:image/…;base64,…`）。
+   * 宿主侧另有超时兜底，超时回 `code: 'timeout'` 而不是永远 pending。
+   * @param images - 原图必填，服饰 / 姿态参考图可选（data URL）。
    * @param options - 换人 / 服装 / 锁定 / 卡片 / NSFW / 方言。
    * @param signal - 取消在飞请求。
    */
-  reverse(image: string, options: ReverseOptions, signal?: AbortSignal): Promise<ReverseResult>
+  reverse(images: ReverseImages, options: ReverseOptions, signal?: AbortSignal): Promise<ReverseResult>
   /**
    * 读建议卡片库（`GET /dsh-creative/cards`，6 组约 60 张）。
    *
@@ -480,6 +490,13 @@ export interface Backend {
    * 界面照常可用（卡片只是锦上添花，不该拖垮反推主流程）。
    */
   loadCards(signal?: AbortSignal): Promise<{ groups: ReverseCardGroup[]; message?: string }>
+  /**
+   * 读反推技能状态（`GET /dsh-creative/skill`）。
+   *
+   * 界面用它显示「技能加载了几个文件、什么时候更新的」—— 老板 2026-11-16 要求技能
+   * 可配置且**可见**：技能缺失时不再静默退化，而是当场告诉用户。
+   */
+  reverseSkill(signal?: AbortSignal): Promise<ReverseSkillStatus>
   /**
    * 读 DSH 当前配置的**聊天模型**（`GET /dsh-creative/active-model`）。
    *
@@ -562,6 +579,43 @@ export interface ReverseOptions {
   nsfw?: '' | 'L1' | 'L2' | 'L3'
   /** 目标方言：`gpt` / `gemini` / `qwen`。 */
   dialect?: 'gpt' | 'gemini' | 'qwen'
+  /**
+   * 本次反推带了服饰参考图 / 姿态参考图。
+   *
+   * **只由宿主按实际收到的图片置位**，客户端传了也会被覆盖 —— 它们是「提示词要不要写成
+   * 看图写文字」的开关，由客户端声明就能骗出「让模型看一张不存在的图」的提示词。
+   */
+  clothingRef?: boolean
+  poseRef?: boolean
+}
+
+/** 一次反推的图片：原图必填，两张角色图可选。 */
+export interface ReverseImages {
+  /** 原图（被反推的素材）。 */
+  source: string
+  /** 服饰参考图：只在服装档 = `B2` 时生效。 */
+  clothing?: string
+  /** 姿态参考图：只在「姿态跟参考图」时（`A3` / `A2`+`C2`）生效。 */
+  pose?: string
+}
+
+/** 反推技能状态（面板角标 + health）。 */
+export interface ReverseSkillStatus {
+  ok: boolean
+  /** `SKILL.md` 读到了就算就位。 */
+  ready?: boolean
+  /** 实际使用的技能目录（绝对路径）。 */
+  dir?: string
+  /** 目录来源：配置 / 默认。 */
+  source?: 'config' | 'default' | 'test'
+  /** 已加载的文件清单。 */
+  files?: Array<{ name: string; bytes: number }>
+  /** 技能正文总字节。 */
+  totalBytes?: number
+  /** `SKILL.md` 的 mtime（毫秒）。 */
+  updatedAt?: number
+  /** 失败原因（只为排查用，不阻断反推）。 */
+  message?: string
 }
 
 /** 一次反推的结果。成功时 `ok === true` 且带 `text`。 */

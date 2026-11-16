@@ -35,8 +35,10 @@ import {
   type ProviderOption,
   type ReferenceRange,
   type ReverseCardGroup,
+  type ReverseImages,
   type ReverseOptions,
   type ReverseResult,
+  type ReverseSkillStatus,
 } from './types.ts'
 
 /**
@@ -60,6 +62,7 @@ const ROUTES = {
   reverse: 'dsh-creative/reverse',
   cards: 'dsh-creative/cards',
   activeModel: 'dsh-creative/active-model',
+  skill: 'dsh-creative/skill',
 } as const
 
 /** 请求头里的 JSON 类型。 */
@@ -648,13 +651,13 @@ export function createHttpBackend(): Backend {
       }
       return { draft, path: asString(body.path, '') }
     },
-    async reverse(image: string, options: ReverseOptions, signal?: AbortSignal): Promise<ReverseResult> {
-      // 反推可能跑满 90 秒：这里不做额外超时（自己再定一个只会和宿主的时间打架），
+    async reverse(images: ReverseImages, options: ReverseOptions, signal?: AbortSignal): Promise<ReverseResult> {
+      // 反推可能跑满几分钟：这里不做额外超时（自己再定一个只会和宿主的时间打架），
       // 但要**如实**把宿主的失败码与原文交回界面 —— 失败态的可读性全靠它。
       const body = await callHost(ROUTES.reverse, {
         method: 'POST',
         headers: JSON_HEADERS,
-        body: JSON.stringify({ image, options }),
+        body: JSON.stringify({ images, options }),
         ...signal === undefined ? {} : { signal },
       })
       const result: ReverseResult = {
@@ -694,6 +697,35 @@ export function createHttpBackend(): Backend {
       } catch (error) {
         // 卡片只是锦上添花：读不到不该让反推整块不可用。
         return { groups: [], message: error instanceof Error ? error.message : String(error) }
+      }
+    },
+    async reverseSkill(signal?: AbortSignal): Promise<ReverseSkillStatus> {
+      try {
+        const body = await callHost(ROUTES.skill, { method: 'GET', ...signal === undefined ? {} : { signal } })
+        return {
+          ok: body.ok === true,
+          ...typeof body.ready === 'boolean' ? { ready: body.ready } : {},
+          ...typeof body.dir === 'string' ? { dir: body.dir } : {},
+          ...body.source === 'config' || body.source === 'default' || body.source === 'test'
+            ? { source: body.source as 'config' | 'default' | 'test' }
+            : {},
+          ...Array.isArray(body.files)
+            ? {
+                files: body.files.filter(
+                  (item: unknown): item is { name: string; bytes: number } =>
+                    typeof item === 'object' && item !== null
+                    && typeof (item as { name?: unknown }).name === 'string'
+                    && typeof (item as { bytes?: unknown }).bytes === 'number',
+                ),
+              }
+            : {},
+          ...typeof body.totalBytes === 'number' ? { totalBytes: body.totalBytes } : {},
+          ...typeof body.updatedAt === 'number' ? { updatedAt: body.updatedAt } : {},
+          ...typeof body.message === 'string' ? { message: body.message } : {},
+        }
+      } catch (error) {
+        // 技能状态只用于显示：读不到不该让反推不可用。
+        return { ok: false, message: error instanceof Error ? error.message : String(error) }
       }
     },
     async activeModel(signal?: AbortSignal): Promise<ActiveModelResult> {

@@ -23,4 +23,6 @@ export const DEFAULT_CONFIG: PanelConfig = {
   extraJson: '{\n  "background": "opaque",\n  "output_compression": 90,\n  "provider": { "sort": "price" }\n}',
   timeoutSec: 180,
   outputFormat: 'png',
+  // 空 = 默认技能目录（宿主解析）；首帧不需要知道具体路径。
+  reverseSkillDir: '',
 }

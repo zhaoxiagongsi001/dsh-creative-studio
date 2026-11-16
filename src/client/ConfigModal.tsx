@@ -227,6 +227,26 @@ export function ConfigModal(props: ConfigModalProps): React.JSX.Element {
             </div>
           </div>
 
+          <div className={css.formRow}>
+            <div className={css.formKey}>反推技能目录</div>
+            <div className={css.formCtl}>
+              <div className={css.input}>
+                <input
+                  className={css.mono}
+                  spellCheck={false}
+                  placeholder="留空 = ~/.dsh/skills/image-prompt-reverse"
+                  value={draft.reverseSkillDir ?? ''}
+                  onChange={(event) => { patch({ reverseSkillDir: event.target.value }) }}
+                />
+              </div>
+              <div className={css.formTip}>
+                「图 → 词」反推读的用户级技能。留空用默认目录；也可写技能名或绝对路径。
+                每次反推都会重新扫 <code>SKILL.md</code> + <code>references/*.md</code> ——
+                技能升级 / 新增参考文件不必改插件，反推面板上会显示实际加载了几个文件。
+              </div>
+            </div>
+          </div>
+
           {/*
             高级区**不做折叠**。
             原来用 `<details>` 收着，结果点开看不见东西 —— `.modalBody` 是 flex 子项，
