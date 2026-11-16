@@ -261,8 +261,33 @@ export interface PanelDraft {
    * 旧宿主 / 旧草稿文件没有这个键 → 客户端解析成 `[]`（= 没有待生效导入）。
    */
   pendingReferences?: string[]
+  /**
+   * 反推交接过来的**参考图角色标签**（`1 面部` / `2 服装` / `3 姿态`）。
+   *
+   * 与反推侧 Δ 的 `referencePlan` 同源（需求 FR-7.3）：面板拿它给参考图槽打标签，
+   * 于是「提示词说参考图 2、槽里却是第 1 张」这种错位从结构上不可能发生。
+   * 只在两次挂载之间短暂存在（与 `pendingReferences` 同生命周期），旧草稿没有这个键。
+   */
+  referenceSlots?: ReferenceSlotPlan[]
   /** 服务端写入时间（毫秒）；`0` = 还没有草稿。 */
   updatedAt: number
+}
+
+/**
+ * 一张生图参考图的角色标签（需求 FR-7.3 / FR-7.4）。
+ *
+ * 由反推侧 `Delta.referencePlan` 派生，经草稿交接到生图面板；宿主只做形状收敛，
+ * **不重新推导编号** —— 编号只有一处定义，复制一份就会漂。
+ */
+export interface ReferenceSlotPlan {
+  /** 编号（1 起，连续）。 */
+  index: number
+  /** 角色：面部 / 服装 / 姿态。 */
+  role: 'face' | 'clothing' | 'pose'
+  /** 槽位标签文字：`面部` / `人物` / `服装` / `姿态`。 */
+  label: string
+  /** 这张图要不要能看清全身（A2 换身材 / A3 整身换人）。 */
+  needFullBody: boolean
 }
 
 /**
@@ -283,6 +308,13 @@ export interface ImportDraftRequest {
    * 宿主不会替你压图，超限的项会被静默丢弃。
    */
   references?: string[]
+  /**
+   * 参考图角色标签（可选）。
+   *
+   * 反推交接时带上它，生图面板就能把第 1/2/3 张标成「面部 / 服装 / 姿态」，
+   * 并在生成前按张数校验（需求 FR-7.3 / FR-7.4）。不传 = 面板照旧显示「底图」。
+   */
+  referenceSlots?: ReferenceSlotPlan[]
   /** 参数覆盖（只认这四项，缺的沿用当前草稿；`count` 是字符串）。 */
   params?: Partial<Pick<PanelDraft['params'], 'aspectRatio' | 'resolution' | 'count' | 'quality'>>
   /**

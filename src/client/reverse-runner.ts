@@ -25,7 +25,7 @@ import {
   saveReverseSnapshot,
   type ReverseSnapshotResult,
 } from '../reverse/persist.ts'
-import type { Backend, ReverseImages, ReverseOptions } from './types.ts'
+import type { Backend, ReferenceSlotPlan, ReverseImages, ReverseOptions } from './types.ts'
 
 /** 后端单例（与面板共用一份实现）。 */
 const backend: Backend = createHttpBackend()
@@ -50,6 +50,8 @@ export type RunState =
       routeSource: string
       elapsedMs: number
       warnings: string[]
+      /** 参考图角色标签（提示词要求贴几张、各是什么角色）；用这段去生图时交给生图面板。 */
+      referenceSlots: ReferenceSlotPlan[]
     }
   | { kind: 'error'; title: string; detail?: string; hint?: string }
   /** 上次跑了一半被中断（刷新、关窗、浏览器退出）。 */
@@ -93,6 +95,7 @@ function runFromResult(result: ReverseSnapshotResult): RunState {
     routeSource: '',
     elapsedMs: result.elapsedMs,
     warnings: result.warnings,
+    referenceSlots: result.referenceSlots ?? [],
   }
 }
 
@@ -108,6 +111,7 @@ function snapshotOf(run: Extract<RunState, { kind: 'done' }>): ReverseSnapshotRe
     model: run.model,
     elapsedMs: run.elapsedMs,
     warnings: run.warnings,
+    referenceSlots: run.referenceSlots,
   }
 }
 
@@ -196,6 +200,13 @@ export function startReverse(images: ReverseImages, options: ReverseOptions): vo
           routeSource: result.routeSource ?? '',
           elapsedMs: result.elapsedMs ?? Date.now() - startedAt,
           warnings: result.warnings ?? [],
+          // 宿主回的 referencePlan 是 Δ 的派生结果，这里转成槽位标签（丢掉 dimensions，界面用不到）。
+          referenceSlots: (result.referencePlan ?? []).map((slot) => ({
+            index: slot.index,
+            role: slot.role,
+            label: slot.label,
+            needFullBody: slot.needFullBody,
+          })),
         }
         pending = result.recommendedCards ?? []
         emit(run)

@@ -1,0 +1,84 @@
+/**
+ * 反推参数区的**界面派生层**（`ReversePane.tsx` 只负责布局与交互）。
+ *
+ * ## 为什么单独一层
+ *
+ * 需求 G1/G6 的判据是「界面里搜不到档位字面量」。重构前 `ReversePane.tsx` 有 1428 行，
+ * 其中一半是档位常量、hint、互斥判断、校验函数 —— 与 `rules.ts` / `param-notes.ts` /
+ * `persist.ts` 各写一份同义实现，改一处必漏两处。
+ *
+ * 现在界面需要的每一件东西都从这里拿，而这里只做一件事：**把 `spec.ts` 摊成一行行控件**。
+ * 布局（哪一行放哪几组、哪些收进「高级」）也在这里声明，面板只负责渲染。
+ *
+ * 依赖方向：`reverse-ui.ts` → `spec.ts`（纯数据）。反向不成立 —— spec 不许 import 界面。
+ */
+import {
+  SPEC_GROUPS,
+  optionsOf,
+  type GroupId,
+  type ReverseOptions,
+  type SpecOption,
+} from '../reverse/spec.ts'
+
+/** 一行参数控件。 */
+export interface UiGroup {
+  group: GroupId
+  /** 行标签（「换人」「服装」…）。 */
+  title: string
+  /** 弹层里的一句话总结。 */
+  summary: string
+  /** 该组的全部档位（顺序即按钮顺序）。 */
+  options: readonly SpecOption[]
+  /** 默认档位 id（空串 = 这组没有「默认选中」的概念）。 */
+  defaultId: string
+  /** 是否收进「高级」折叠行。 */
+  advanced: boolean
+}
+
+/** 全部参数行（顺序即界面行序，需求 §6.1）。 */
+export const UI_GROUPS: readonly UiGroup[] = SPEC_GROUPS.map((group) => ({
+  group: group.group,
+  title: group.title,
+  summary: group.summary,
+  options: optionsOf(group.group),
+  defaultId: group.defaultId,
+  advanced: group.advanced,
+}))
+
+/** 首屏就摆出来的行（换人 / 服装 / 姿态 / 重绘 / NSFW / 方言 / 建议）。 */
+export const BASIC_GROUPS: readonly UiGroup[] = UI_GROUPS.filter((group) => !group.advanced)
+
+/**
+ * 收进「高级」的行。
+ *
+ * 老板 2026-11-16 拍板：**锁脸强度 + 锁定维度**收起来。理由：这两组不是每次都要动 ——
+ * 锁脸默认「中」够用，锁定默认锁 4 项够用；摆在首屏只是让参数区更高。
+ */
+export const ADVANCED_GROUPS: readonly UiGroup[] = UI_GROUPS.filter((group) => group.advanced)
+
+/** 按分组取一行。 */
+export function uiGroup(group: GroupId): UiGroup | undefined {
+  return UI_GROUPS.find((item) => item.group === group)
+}
+
+/**
+ * 「高级」折叠行上的摘要（收起时也要让人知道里面是什么状态）。
+ *
+ * 不收起来就看不见参数，收起来又完全看不见——所以折叠行右侧始终显示一句现状：
+ * `锁脸 中 · 锁 4 项`。用户不展开也能判断「默认没被动过」还是「我之前改过」。
+ *
+ * @param options - 当前勾选。
+ * @returns 一行摘要（永不为空）。
+ */
+export function advancedSummary(options: ReverseOptions): string {
+  const lockStrength = options.lockStrength ?? 'medium'
+  const strengthLabel = optionsOf('lockStrength').find((option) => option.id === lockStrength)?.label ?? '中'
+  const locks = options.locks ?? []
+  const lockText = locks.length === 0 ? '不锁' : `锁 ${locks.length} 项（${locks.join('/')}）`
+  return `锁脸 ${strengthLabel} · ${lockText}`
+}
+
+/** 某档位的按钮文字（找不到时退回 id，保证不会渲染成空按钮）。 */
+export function labelOf(group: GroupId, id: string): string {
+  return optionsOf(group).find((option) => option.id === id)?.label ?? id
+}

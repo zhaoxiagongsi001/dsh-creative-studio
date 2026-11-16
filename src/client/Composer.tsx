@@ -9,7 +9,7 @@
  */
 import { useEffect, useRef } from 'react'
 import { CheckIcon, ChevronIcon, GearIcon, InfoIcon, ListIcon, PlusIcon, SparkIcon, StopIcon, WarnIcon } from './icons.tsx'
-import type { ModelOption, OutputFormat, ParameterField } from './types.ts'
+import type { ModelOption, OutputFormat, ParameterField, ReferenceSlotPlan } from './types.ts'
 import { readPasteImages } from '../shared/paste.ts'
 import css from './panel.module.css'
 
@@ -304,6 +304,13 @@ export interface ComposerProps {
    */
   referenceDeclaredMax?: number
   /**
+   * 这条提示词要求的**参考图角色标签**（`1 面部` / `2 服装` / `3 姿态`）。
+   *
+   * 反推交接过来（需求 FR-7.3）：槽位上要标出「第几张是什么角色」，否则用户只能靠数
+   * 顺序猜 —— 而顺序猜错就等于把衣服贴成脸。空数组 = 没有交接信息，按老样式显示。
+   */
+  referenceSlots?: ReferenceSlotPlan[]
+  /**
    * 一句给用户的提示（参考图被拒时用）。
    *
    * 为什么需要：参考图拒绝原来是**静默**的（文件类型不对、超上限都直接 return），
@@ -324,6 +331,18 @@ export interface ComposerProps {
 function formatChars(chars: number): string {
   const mb = chars / (1024 * 1024)
   return mb >= 1 ? `${mb.toFixed(1)} MB` : `${Math.round(chars / 1024)} KB`
+}
+
+/**
+ * 「加参考图」按钮上的还差提示（需求 §6.3）。
+ *
+ * 交接过来的分工表说「要 3 张」，槽里只有 1 张时，按钮上直接写还差几张 ——
+ * 比让用户自己数一遍《参考图 1 面部 / 2 服装 / 3 姿态》靠谱。
+ * @returns 没有分工表 / 已经贴满时返回 undefined（按钮退回「添加」）。
+ */
+function nextSlotHint(slots: ReferenceSlotPlan[], filled: number): string | undefined {
+  if (slots.length === 0 || filled >= slots.length) return undefined
+  return `加参考图（还差 ${slots.length - filled} 张）`
 }
 
 /**
@@ -456,6 +475,8 @@ export function Composer(props: ComposerProps): React.JSX.Element {
   const model = props.model
   const canReference = !props.notConfigured && (model?.supportsReferences ?? false)
   const refLimit = referenceLimit(model)
+  /** 反推交接过来的参考图角色标签（空数组 = 没有交接信息，按老样式显示）。 */
+  const slots = props.referenceSlots ?? []
   const refRequired = referencesRequired(model)
   /** 必填底图却没给 —— 生成会被宿主/上游拒，界面上先把原因说清楚。 */
   const missingRequired = refRequired && props.references.length < (model?.references?.min ?? 1)
@@ -880,16 +901,32 @@ export function Composer(props: ComposerProps): React.JSX.Element {
           参考图
           <span className={css.hint}>{refHint()}</span>
         </div>
+        {/*
+          提示词要求的参考图分工（需求 FR-7.3 / FR-9.2）：反推交接过来才有。
+          没有这一行时用户只能靠「第几张」数顺序，而顺序贴错就等于把衣服贴到脸上。
+        */}
+        {slots.length > 0 && (
+          <div className={css.refPlan} data-act="ref-plan">
+            这条提示词要求 {slots.length} 张参考图：
+            {slots.map((slot) => `${slot.index} ${slot.label}`).join(' · ')}
+            {slots.some((slot) => slot.needFullBody) ? '（标「人物」的那张要能看清全身）' : ''}
+          </div>
+        )}
         <div className={css.refGrid}>
-          {props.references.map((reference) => (
-            <div className={css.refThumb} key={reference.id} title={reference.note ?? reference.name}>
-              <img src={reference.dataUrl} alt="" style={{ display: 'block', width: '100%', height: '100%', objectFit: 'cover' }} />
-              <button className={css.rm} type="button" aria-label="移除参考图" onClick={() => { props.onRemoveReference(reference.id) }}>
-                ✕
-              </button>
-              <span className={css.tag}>{reference.note === undefined ? '底图' : '已缩小'}</span>
-            </div>
-          ))}
+          {props.references.map((reference, position) => {
+            const slot = slots.find((item) => item.index === position + 1)
+            return (
+              <div className={css.refThumb} key={reference.id} title={slot === undefined ? reference.note ?? reference.name : `${slot.index} ${slot.label}${reference.note === undefined ? '' : ` · ${reference.note}`}`}>
+                <img src={reference.dataUrl} alt="" style={{ display: 'block', width: '100%', height: '100%', objectFit: 'cover' }} />
+                <button className={css.rm} type="button" aria-label="移除参考图" onClick={() => { props.onRemoveReference(reference.id) }}>
+                  ✕
+                </button>
+                {slot === undefined
+                  ? <span className={css.tag}>{reference.note === undefined ? '底图' : '已缩小'}</span>
+                  : <span className={`${css.tag} ${css.tagSlot}`}>{slot.index} {slot.label}</span>}
+              </div>
+            )
+          })}
           <button
             className={css.refAdd}
             type="button"
@@ -904,7 +941,8 @@ export function Composer(props: ComposerProps): React.JSX.Element {
             onClick={() => { fileInput.current?.click() }}
           >
             <PlusIcon />
-            <span>添加</span>
+            {/* 交接过来且还没贴满时，直接把「还差几张、各是什么角色」写在按钮上（需求 §6.3）。 */}
+            <span>{nextSlotHint(slots, props.references.length) ?? '添加'}</span>
           </button>
           <input
             ref={fileInput}

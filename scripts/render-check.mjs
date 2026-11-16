@@ -462,6 +462,84 @@ check('aspectOf：非法尺寸回退', clientExports.aspectOf(0, 0) === '—')
 check('默认锁 4 个维度', clientExports.DEFAULT_LOCKS.length === 4, clientExports.DEFAULT_LOCKS.join('、'))
 check('六维定义齐全', clientExports.LOCK_DIMENSIONS.length === 6)
 
+// ------------------------------------------------------------------ 批二：高级折叠（需求 §6.1 / Q4A）
+//
+// 老板 2026-11-16 拍板：锁脸强度 + 锁定维度收进「高级」，默认收起。
+// 断言两件事：折叠行在、收起时里面那两行真的不渲染（不是 display:none 藏起来）。
+checkContains(reversePane, 'data-act="advanced"', '反推：有「高级」折叠行')
+checkContains(reversePane, '高级', '反推：折叠行文字')
+checkContains(reversePane, '锁脸 中 · 锁 4 项', '反推：收起时也显示现状摘要')
+checkNotContains(reversePane, 'data-act="advanced-body"', '反推：高级默认收起（内部行不渲染）')
+checkContains(reversePane, '>NSFW<', '反推：NSFW 仍在首屏')
+checkNotContains(reversePane, '服饰图', '反推：不再有「服饰图」上传槽（2026-11-16 删除）')
+checkNotContains(reversePane, '姿态图', '反推：不再有「姿态图」上传槽（2026-11-16 删除）')
+
+// ------------------------------------------------------------------ 批二：生图参考图槽角色标签（需求 FR-7.3 / §6.3）
+//
+// 反推交接过来 referenceSlots 时，槽位要标「1 面部 / 2 服装」，并给出一行分工说明。
+// 这两处与提示词开头的分工表同源（Δ.referencePlan），断言 6 就是比对它们一致。
+const slotsComposer = render(h(clientExports.Composer, {
+  prompt: '测试提示词',
+  onPromptChange: () => {},
+  references: [
+    { id: 'ref-1', name: '面部.png', dataUrl: 'data:image/png;base64,AAAA' },
+    { id: 'ref-2', name: '服装.png', dataUrl: 'data:image/png;base64,BBBB' },
+  ],
+  onAddReference: () => {},
+  onRemoveReference: () => {},
+  params: { aspectRatio: '16:9', resolution: '1K', count: '1', quality: '高' },
+  onParamChange: () => {},
+  model: { id: 'test/model', label: '测试模型', supportsReferences: true, references: { min: 0, max: 4 } },
+  running: false,
+  notConfigured: false,
+  onGenerate: () => {},
+  onCancel: () => {},
+  onOpenModelPicker: () => {},
+  onOpenConfig: () => {},
+  lastSeconds: undefined,
+  onOptimize: () => {},
+  optimizing: false,
+  canUndo: false,
+  onUndo: () => {},
+  referenceSlots: [
+    { index: 1, role: 'face', label: '面部', needFullBody: false },
+    { index: 2, role: 'clothing', label: '服装', needFullBody: false },
+  ],
+}), 'Composer（带参考图角色标签）')
+checkContains(slotsComposer, '这条提示词要求 2 张参考图', '生图：分工说明行出现')
+checkContains(slotsComposer, '1 面部 · 2 服装', '生图：分工说明写明编号与角色')
+checkContains(slotsComposer, '1 面部', '生图：第 1 张槽标「1 面部」')
+checkContains(slotsComposer, '2 服装', '生图：第 2 张槽标「2 服装」')
+
+// 只贴了 1 张、提示词要 2 张时：按钮上直接写还差几张（需求 §6.3）。
+const slotsPartial = render(h(clientExports.Composer, {
+  prompt: '测试提示词',
+  onPromptChange: () => {},
+  references: [{ id: 'ref-1', name: '面部.png', dataUrl: 'data:image/png;base64,AAAA' }],
+  onAddReference: () => {},
+  onRemoveReference: () => {},
+  params: { aspectRatio: '16:9', resolution: '1K', count: '1', quality: '高' },
+  onParamChange: () => {},
+  model: { id: 'test/model', label: '测试模型', supportsReferences: true, references: { min: 0, max: 4 } },
+  running: false,
+  notConfigured: false,
+  onGenerate: () => {},
+  onCancel: () => {},
+  onOpenModelPicker: () => {},
+  onOpenConfig: () => {},
+  lastSeconds: undefined,
+  onOptimize: () => {},
+  optimizing: false,
+  canUndo: false,
+  onUndo: () => {},
+  referenceSlots: [
+    { index: 1, role: 'face', label: '面部', needFullBody: false },
+    { index: 2, role: 'clothing', label: '服装', needFullBody: false },
+  ],
+}), 'Composer（只贴了 1 张）')
+checkContains(slotsPartial, '加参考图（还差 1 张）', '生图：未满时按钮写还差几张')
+
+
 // 侧栏那一行的 label 是函数：壳每次取都会调，第二次取必须还是同一个值。
 check(
   'label() 可重复调用且结果稳定',

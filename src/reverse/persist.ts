@@ -30,7 +30,7 @@
  *   3. **写失败不打扰**：配额满 / 隐私模式禁用时写不进去，面板照常能用，
  *      只是下次挂载恢复不回来。只在控制台留一条 warn。
  */
-import type { ReverseOptions } from '../client/types.ts'
+import type { ReferenceSlotPlan, ReverseOptions } from '../client/types.ts'
 import { LOCK_DIMENSIONS, PERSON_IDS, CLOTHING_IDS, POSE_IDS, REDRAW_IDS, LOCK_STRENGTH_IDS, NSFW_IDS, DIALECT_IDS } from './spec.ts'
 
 /**
@@ -91,6 +91,8 @@ export interface ReverseSnapshotResult {
   model: string
   elapsedMs: number
   warnings: string[]
+  /** 参考图角色标签（用这段去生图时给槽位打标签）；旧存档没有就是 []。 */
+  referenceSlots?: ReferenceSlotPlan[]
 }
 
 /** 源图尺寸（画幅标签也一起存，省一次测量）。 */
@@ -302,6 +304,32 @@ export function coerceReverseOptions(raw: unknown): ReverseOptions {
   }
 }
 
+/**
+ * 收敛「参考图角色标签」。
+ *
+ * 与宿主 `draft-store.ts` 的那份同口径（角色三种、编号 1–16、label 限长、编号不重排），
+ * 但这里**丢了也不影响反推结果展示** —— 它只用于「用这段去生图」时给槽位打标签。
+ */
+function coerceSnapshotReferenceSlots(raw: unknown): ReferenceSlotPlan[] {
+  if (!Array.isArray(raw)) return []
+  const roles: ReferenceSlotPlan['role'][] = ['face', 'clothing', 'pose']
+  const out: ReferenceSlotPlan[] = []
+  const seen = new Set<number>()
+  for (const item of raw) {
+    if (out.length >= 16) break
+    if (typeof item !== 'object' || item === null) continue
+    const source = item as Record<string, unknown>
+    const index = intOf(source.index, 16)
+    if (index < 1 || seen.has(index)) continue
+    if (typeof source.role !== 'string' || !roles.includes(source.role as ReferenceSlotPlan['role'])) continue
+    const label = textOf(source.label, 8).trim()
+    if (label === '') continue
+    seen.add(index)
+    out.push({ index, role: source.role as ReferenceSlotPlan['role'], label, needFullBody: source.needFullBody === true })
+  }
+  return out
+}
+
 /** 收敛一份结果；正文为空的直接当作「没有结果」（恢复一个空壳没有意义）。 */
 function coerceResult(raw: unknown): ReverseSnapshotResult | null {
   if (typeof raw !== 'object' || raw === null) return null
@@ -318,6 +346,7 @@ function coerceResult(raw: unknown): ReverseSnapshotResult | null {
     model: textOf(source.model, 120),
     elapsedMs: intOf(source.elapsedMs, 3_600_000),
     warnings: textsOf(source.warnings, MAX_SNAPSHOT_WARNINGS, 300),
+    referenceSlots: coerceSnapshotReferenceSlots(source.referenceSlots),
   }
 }
 

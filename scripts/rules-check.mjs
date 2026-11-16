@@ -347,6 +347,56 @@ for (const { item, bundle } of bundles) {
 }
 check('生图槽标签与分工表一致（断言 6）', labelProblems.length === 0, labelProblems.join('；'))
 
+/**
+ * 交接链路：Δ → 宿主草稿 → 生图槽标签，**一字不差**。
+ *
+ * 这条断言覆盖需求 FR-7.3 / FR-9.2 的整条链：反推算出的编号与角色经 `/import` 落进草稿、
+ * 被宿主收敛一遍、再被客户端读回来。任何一环改了编号规则，这里当场红。
+ */
+const handoffProblems = []
+for (const { item, bundle } of bundles) {
+  const slots = bundle.delta.referencePlan.map((entry) => ({
+    index: entry.index,
+    role: entry.role,
+    label: entry.label,
+    needFullBody: entry.needFullBody,
+  }))
+  const draft = mod.coercePanelDraft({ referenceSlots: slots })
+  const roundTrip = (draft.referenceSlots ?? []).map((slot) => `${slot.index} ${slot.label}`)
+  if (roundTrip.join(' / ') !== mod.referenceLabels(bundle.delta).join(' / ')) {
+    handoffProblems.push(`${item.name}: ${roundTrip.join(' / ')} ≠ ${mod.referenceLabels(bundle.delta).join(' / ')}`)
+  }
+}
+check('交接链路：Δ → 草稿 → 槽位标签一致（FR-7.3 / FR-9.2）', handoffProblems.length === 0, handoffProblems.join('；'))
+
+/** 脏标签必须被收敛掉（手改草稿 / 旧版本残留）：角色非法、编号重复、label 为空。 */
+const dirtyDraft = mod.coercePanelDraft({
+  referenceSlots: [
+    { index: 1, role: 'face', label: '面部', needFullBody: false },
+    { index: 1, role: 'clothing', label: '服装', needFullBody: false },
+    { index: 3, role: 'bogus', label: '未知', needFullBody: false },
+    { index: 0, role: 'pose', label: '姿态', needFullBody: false },
+    { index: 4, role: 'pose', label: '   ', needFullBody: false },
+  ],
+})
+check(
+  '脏标签被收敛（重复编号 / 非法角色 / 编号 0 / 空 label 一律丢）',
+  JSON.stringify(dirtyDraft.referenceSlots) === JSON.stringify([{ index: 1, role: 'face', label: '面部', needFullBody: false }]),
+  JSON.stringify(dirtyDraft.referenceSlots),
+)
+
+/** L1 的分工表行数指令必须与 Δ 一致（否则模型照抄的行数会错）。 */
+const rowCountProblems = []
+for (const { item, bundle } of bundles) {
+  if (bundle.delta.referencePlan.length === 0) continue
+  const l1 = bundle.layers.find((layer) => layer.id === 'L1')?.body ?? ''
+  const declared = /（(\d+) 行，编号与角色一字不改）/.exec(l1)
+  if (declared === null || Number(declared[1]) !== bundle.delta.referencePlan.length + 1) {
+    rowCountProblems.push(`${item.name}: 声明 ${declared?.[1] ?? '无'} 行，实际 ${bundle.delta.referencePlan.length + 1} 行`)
+  }
+}
+check('L1 分工表行数指令与 Δ 一致（表头 + 每张一行）', rowCountProblems.length === 0, rowCountProblems.join('；'))
+
 /** REPLACE 维度必须在 L2 里有「不许写具体内容」的禁令（断言 3）。 */
 const replaceProblems = []
 for (const { item, bundle } of bundles) {
@@ -541,56 +591,60 @@ for (const option of SPEC_OPTIONS) {
 }
 check('档位声明的维度标记与 Δ 实际结果一致（G4）', dimMismatches.length === 0, dimMismatches.slice(0, 4).join('；'))
 
-// ============================================================ 十一、参数说明（界面文案与档位表同源）
+// ============================================================ 十一、参数说明（从 spec 派生）
 
 console.log('\n—— 参数说明 ——')
-const notesSource = readFileSync(path.join(root, 'src', 'shared', 'param-notes.ts'), 'utf8')
-const noteEntryPattern =
-  /\{\s*group: '([^']+)', id: '([^']+)', label: '([^']+)', where: '([^']+)',\s*change: '([^']+)', effect: '([^']+)',?\s*\}/g
-const noteEntries = [...notesSource.matchAll(noteEntryPattern)].map((match) => ({
-  group: match[1], id: match[2], label: match[3], where: match[4], change: match[5], effect: match[6],
-}))
-check(`解析到参数说明 ${noteEntries.length} 条`, noteEntries.length > 0)
+const { PARAM_NOTE_GROUPS, ALL_PARAM_NOTES } = mod
 
-/** 说明里的分组名 → spec 的分组名（历史命名差异只有这两处）。 */
-const GROUP_ALIAS = { lock: 'lockStrength', extra: 'text' }
-/** 说明的 key → 档位表 key（`extra:*` 对应 spec 里的 `text:extra`）。 */
-function specKeyOf(entry) {
-  if (entry.group === 'extra' && entry.id === '*') return 'text:extra'
-  return `${GROUP_ALIAS[entry.group] ?? entry.group}:${entry.id}`
-}
-const noteIndex = new Set(noteEntries.map((entry) => specKeyOf(entry)))
-const specIndex = new Set(SPEC_OPTIONS.map((option) => `${option.group}:${option.id}`))
-const orphanNotes = [...noteIndex].filter((key) => !specIndex.has(key))
-check('每条说明都能在档位表里找到对应档位（没有孤儿文案）', orphanNotes.length === 0, orphanNotes.join(','))
+/**
+ * 2026-11-16 批二：参数说明改成从 `spec.ts` 派生之后，这一节不再正则解析源码
+ * （源码里已经没有那几十条字面量了），直接读结构化数据断言「覆盖完整、段号合法、措辞够短」。
+ */
+check(`参数说明共 ${PARAM_NOTE_GROUPS.length} 组`, PARAM_NOTE_GROUPS.length === SPEC_GROUPS.length, `${PARAM_NOTE_GROUPS.length} 组`)
 
-/** 反向：每个界面档位都要有说明（NSFW「不处理」不解释）。 */
-const missingNotes = SPEC_OPTIONS
-  .filter((option) => !(option.group === 'nsfw' && option.id === ''))
-  .filter((option) => option.group !== 'text' || option.id === 'extra')
-  .filter((option) => !noteIndex.has(`${option.group}:${option.id}`))
-check('每个界面档位都有参数说明', missingNotes.length === 0, missingNotes.map((option) => `${option.group}:${option.id}`).join(','))
+const ALIAS_IN_NOTE = { lockStrength: 'lock', text: 'extra' }
+const specNoteKeys = SPEC_OPTIONS.map((option) => {
+  const group = ALIAS_IN_NOTE[option.group] ?? option.group
+  const id = option.group === 'text' ? '*' : option.id
+  return `${group}:${id}`
+})
+const noteKeys = PARAM_NOTE_GROUPS.flatMap((group) => group.entries.map((entry) => `${group.group}:${entry.id}`))
+const missingNotes = specNoteKeys.filter((key) => !noteKeys.includes(key))
+check('每个档位都有参数说明', missingNotes.length === 0, missingNotes.join(','))
+const orphanNotes = noteKeys.filter((key) => !specNoteKeys.includes(key))
+check('没有孤儿说明（说明必须有对应档位）', orphanNotes.length === 0, orphanNotes.join(','))
 
-const segmentNumbers = [...notesSource.matchAll(/第([0-9+\s]+)段/g)]
-  .flatMap((match) => [...match[1].matchAll(/[0-9]+/g)].map((item) => Number(item[0])))
+const segmentNumbers = ALL_PARAM_NOTES.flatMap((entry) => [...entry.where.matchAll(/[0-9]+/g)].map((match) => Number(match[0])))
 const badSegmentsInNotes = segmentNumbers.filter((value) => value < 0 || value > 6)
 check('说明里的段号都在 0–6', badSegmentsInNotes.length === 0, `越界 ${badSegmentsInNotes.join(',')}`)
-const tooLong = noteEntries.filter((entry) => entry.change.length > 40 || entry.effect.length > 40)
+const tooLong = ALL_PARAM_NOTES.filter((entry) => entry.change.length > 40 || entry.effect.length > 40)
 check('说明每条 change / effect ≤ 40 字', tooLong.length === 0, tooLong.map((entry) => entry.label).join(','))
 
 /** 措辞交叉校验：说明说「改了这个」，L2 里就必须真有对应说法。 */
-const noteChange = (group, id) => noteEntries.find((entry) => entry.group === group && entry.id === id)?.change ?? ''
+const noteTextOf = (group, id) =>
+  PARAM_NOTE_GROUPS.flatMap((item) => item.entries).find((entry) => entry.group === group && entry.id === id)
 const crossChecks = [
-  ['A2 说明提到身形', build({ person: 'A2' }), '身形', noteChange('person', 'A2')],
-  ['中锁脸说明提到发际线', build({ person: 'A1', lockStrength: 'medium' }), '发际线', noteChange('lock', 'medium')],
-  ['B2 说明提到取自参考图', build({ person: 'A2', clothing: 'B2' }), '取自参考图', noteChange('clothing', 'B2')],
-  ['C3 说明提到重心', build({ person: 'A2', pose: 'C3', poseText: '重心落左脚' }), '重心', noteChange('pose', 'C3')],
-  ['D1 说明提到维持原样', build({ person: 'none', redraw: 'D1' }), '维持原样', noteChange('redraw', 'D1')],
-  ['L2 说明提到压缩比例', build({ person: 'none', nsfw: 'L2' }), '压缩 40–60%', noteChange('nsfw', 'L2')],
+  ['A2 说明提到身形', build({ person: 'A2' }), '身形', noteTextOf('person', 'A2')?.change ?? ''],
+  ['中锁脸说明提到发际线', build({ person: 'A1', lockStrength: 'medium' }), '发际线', noteTextOf('lock', 'medium')?.change ?? ''],
+  ['B2 说明提到取自参考图', build({ person: 'A2', clothing: 'B2' }), '取自参考图', noteTextOf('clothing', 'B2')?.change ?? ''],
+  ['C3 说明提到重心', build({ person: 'A2', pose: 'C3', poseText: '重心落左脚' }), '重心', noteTextOf('pose', 'C3')?.change ?? ''],
+  ['D1 说明提到维持原样', build({ person: 'none', redraw: 'D1' }), '维持原样', noteTextOf('redraw', 'D1')?.change ?? ''],
+  ['L2 说明提到压缩比例', build({ person: 'none', nsfw: 'L2' }), '压缩 40–60%', noteTextOf('nsfw', 'L2')?.change ?? ''],
 ]
 for (const [name, system, needle, noteText] of crossChecks) {
   check(name, system.includes(needle) && noteText.includes(needle), `规则含=${system.includes(needle)} 说明含=${noteText.includes(needle)}`)
 }
+
+/** 常驻条：外部附加说明（参考图分工）必须排在最前 —— 需求 FR-12.2。 */
+const pinned = mod.activeNotes(
+  { person: 'A1' },
+  mod.LOCK_DIMENSIONS,
+  ['构图', '光线', '姿态', '色调'],
+  [{ key: 'refs:plan', label: '参考图 1 张', where: '第 1 段', change: '生图需贴 1 张参考图：1 面部', effect: '按标签贴图' }],
+)
+check('常驻条：参考图分工排第一行', pinned[0]?.key === 'refs:plan', JSON.stringify(pinned.map((note) => note.key)))
+const plain = mod.activeNotes({ person: 'none', clothing: 'B1' }, mod.LOCK_DIMENSIONS, ['构图', '光线', '姿态', '色调'])
+check('常驻条：全默认时给一条合成说明（不会空着）', plain.length === 1 && plain[0].key === 'default', JSON.stringify(plain))
 
 // ============================================================ 十二、技能：可配置 / 可裁 / 状态可见
 

@@ -34,7 +34,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 // 逐行扫描 `import … from '…'` 来找依赖图，多行 import 不会被内联（构建还会"成功"，
 // 只在运行时报模块找不到）。这是那个手写 bundler 的一个真实约束，别改回去。
 import { configFilePath, imagegenHome, imageOutDir, publicConfig, readConfig, validatePatch, writeConfig } from './config-store.ts'
-import { coercePanelDraft, coercePendingReferences, draftFilePath, emptyPanelDraft, MAX_DRAFT_PROMPT, readPanelDraft, writePanelDraft } from './draft-store.ts'
+import { coercePanelDraft, coercePendingReferences, coerceReferenceSlots, draftFilePath, emptyPanelDraft, MAX_DRAFT_PROMPT, readPanelDraft, writePanelDraft } from './draft-store.ts'
 import { badRequestBody, forbiddenBody, isLoopbackRequest, methodBody, readJsonBody, writeJson } from './http.ts'
 import { copyImageTo, findImage, patchIndexEntry, readImageBytes, readImageIndex, saveGeneratedImage, toClientImage, type StoredParams } from './image-store.ts'
 import { parseGeneration, getImageModels, getModelCapabilities, postGeneration, FIELD_SPECS, STREAM_FIELD, type GenerateInput, type SupportedParameters } from './openrouter.ts'
@@ -78,6 +78,7 @@ import {
 import { readPasteImages } from './shared/paste.ts'
 // 计费口径判定表同理：错误卡片写「本次未计费」还是「以账单为准」全靠它。
 import { billingOfCode } from './shared/billing.ts'
+import { PARAM_NOTE_GROUPS, ALL_PARAM_NOTES, activeNotes } from './shared/param-notes.ts'
 
 /** 插件名。Cordis 用它做日志与去重标识。 */
 export const name = 'dsh-creative-studio'
@@ -1071,17 +1072,25 @@ async function handleImport(req: IncomingMessage, res: ServerResponse): Promise<
   }
 
   const current = await readPanelDraft()
+  // 参考图角色标签（反推交接过来）：只做形状收敛，编号原样保留 —— 编号只有反推那边一处定义。
+  const referenceSlots = coerceReferenceSlots(body.referenceSlots)
   const draft = {
     ...(current ?? {}),
     prompt,
     params: mergeImportedParams(current?.params, body.params),
     lastGeneratedPrompt: importedLastGeneratedPrompt(prompt, body.lastGeneratedPrompt),
     pendingReferences: references,
+    referenceSlots,
   }
 
   try {
     const saved = await writePanelDraft(coercePanelDraft(draft))
-    hostLog('info', `外部导入：提示词 ${prompt.length} 字，参考图 ${references.length} 张（${Math.round(totalChars / 1024)} KB），已写入草稿 ${draftFilePath()}`)
+    hostLog(
+      'info',
+      `外部导入：提示词 ${prompt.length} 字，参考图 ${references.length} 张（${Math.round(totalChars / 1024)} KB）`
+      + `${referenceSlots.length > 0 ? `，角色标签 ${referenceSlots.map((slot) => `${slot.index} ${slot.label}`).join(' / ')}` : ''}`
+      + `，已写入草稿 ${draftFilePath()}`,
+    )
     writeJson(res, 200, { ok: true, draft: saved, path: draftFilePath() })
   } catch (error) {
     hostLog('warn', '外部导入写草稿失败：', error)
@@ -1399,6 +1408,9 @@ export {
   SKILL_OVERRIDE_RULES,
   overridesFor,
   ALWAYS_OVERRIDDEN,
+  PARAM_NOTE_GROUPS,
+  ALL_PARAM_NOTES,
+  activeNotes,
   loadSkillForPrompt,
   dropSection,
   stripFrontmatter,

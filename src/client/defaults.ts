@@ -25,4 +25,6 @@ export const DEFAULT_CONFIG: PanelConfig = {
   outputFormat: 'png',
   // 空 = 默认技能目录（宿主解析）；首帧不需要知道具体路径。
   reverseSkillDir: '',
+  // 默认裁掉「工作流程」：给本地 agent 的流程步骤，本链路用不上。
+  reverseSkillDropSections: ['工作流程'],
 }

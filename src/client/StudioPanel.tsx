@@ -19,7 +19,7 @@ import { ImageGenPanel } from './ImageGenPanel.tsx'
 import { ReversePane } from './ReversePane.tsx'
 import { createHttpBackend } from './api.ts'
 import { loadStudioMode, saveStudioMode } from '../reverse/persist.ts'
-import type { Backend } from './types.ts'
+import type { Backend, ReferenceSlotPlan } from './types.ts'
 
 /** 宿主健康检查路径。与 `src/index.ts` 的 `API.health` 必须字面一致。 */
 const HEALTH_PATH = 'dsh-creative/health'
@@ -102,12 +102,16 @@ export function StudioPanel(): React.JSX.Element {
    * 反推那张图只是「被反推的素材」，不是要拿去生图的参考图。生图阶段真正要贴的是
    * 目标人物图，由他手动贴；自动塞进去等于把「原始画面」当成「要换的人」，正是
    * `person-replace-spec.md` §0 铁律 1 禁止的做法。
+   *
+   * 但**角色标签要交接**（需求 FR-9.2）：提示词里写着「参考图 2（服装图）」，生图面板
+   * 必须把第 2 张槽标成「2 服装」，否则用户只能靠数顺序猜。
    */
-  const usePrompt = useCallback(async (text: string) => {
+  const usePrompt = useCallback(async (text: string, referenceSlots: ReferenceSlotPlan[]) => {
     try {
       await backend.importDraft({
         prompt: text,
         references: [],
+        referenceSlots,
         // 注意：**不要**传 lastGeneratedPrompt。传了与 prompt 相同的值会让生图面板
         // 判定「上次生成过」而显示空输入框，交接等于白做（IMPORT-API.md §6.1）。
       })
@@ -160,7 +164,7 @@ export function StudioPanel(): React.JSX.Element {
 
       {mode === 'word' ? (
         <div className={styles.wordBody}>
-          <ReversePane onUsePrompt={(text) => void usePrompt(text)} />
+          <ReversePane onUsePrompt={(text, slots) => void usePrompt(text, slots)} />
         </div>
       ) : (
         <div className={styles.imageBody}>

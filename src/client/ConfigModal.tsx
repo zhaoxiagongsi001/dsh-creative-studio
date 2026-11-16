@@ -248,6 +248,38 @@ export function ConfigModal(props: ConfigModalProps): React.JSX.Element {
           </div>
 
           {/*
+            技能里「不进 system」的章节（2026-11-16 批二）：技能是写给本地 agent 的，
+            `## 工作流程` 里那些读图工具、保存 txt 的步骤本链路用不上，白占 1500+ 字符。
+            这里做成可填的清单而不是写死：技能升级换了章节名，改这一格就行，不用改代码。
+          */}
+          <div className={css.formRow}>
+            <div className={css.formKey}>技能裁掉的章节</div>
+            <div className={css.formCtl}>
+              <div className={css.input}>
+                <input
+                  className={css.mono}
+                  spellCheck={false}
+                  placeholder="工作流程（多个用英文逗号分隔；留空 = 全文加载）"
+                  value={(draft.reverseSkillDropSections ?? []).join(',')}
+                  onChange={(event) => {
+                    patch({
+                      reverseSkillDropSections: event.target.value
+                        .split(',')
+                        .map((item) => item.trim())
+                        .filter((item) => item !== ''),
+                    })
+                  }}
+                />
+              </div>
+              <div className={css.formTip}>
+                按<strong>章节标题</strong>匹配（不是行号）：技能里这些 <code>## 标题</code> 的小节不会进提示词。
+                默认裁「工作流程」—— 那一节是给本地 agent 用的读图 / 保存步骤，本链路用不上。
+                留空 = 技能全文加载（system 会变长）。
+              </div>
+            </div>
+          </div>
+
+          {/*
             高级区**不做折叠**。
             原来用 `<details>` 收着，结果点开看不见东西 —— `.modalBody` 是 flex 子项，
             没有 `min-height: 0` 就不肯收缩，展开的内容被 `.modal` 的 overflow:hidden 裁掉，

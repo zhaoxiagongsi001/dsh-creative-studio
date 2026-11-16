@@ -100,8 +100,24 @@ export interface PanelDraft {
    * 行为与本改动之前完全一致。`DRAFT_VERSION` 因此**保持 1**。
    */
   pendingReferences?: string[]
+  /**
+   * 反推交接过来的参考图角色标签（`1 面部` / `2 服装` / `3 姿态`）。
+   *
+   * 与 `pendingReferences` 同生命周期：面板挂载时连同参考图一起消费，随后清空。
+   * 为什么必须落盘而不是只放内存：面板是**重新挂载**才读到提示词的，内存里的东西到不了。
+   * 可选字段：旧草稿没有它 → `undefined`，行为与本改动前一致（`DRAFT_VERSION` 保持 1）。
+   */
+  referenceSlots?: ReferenceSlotPlan[]
   /** 服务端写入时间（毫秒）。 */
   updatedAt: number
+}
+
+/** 一张参考图的角色标签（形状与客户端 `types.ts` 的同名类型逐字段一致）。 */
+export interface ReferenceSlotPlan {
+  index: number
+  role: 'face' | 'clothing' | 'pose'
+  label: string
+  needFullBody: boolean
 }
 
 /** 草稿文件的绝对路径。 */
@@ -121,6 +137,7 @@ export function emptyPanelDraft(): PanelDraft {
     // 空数组而不是缺键：调用方（面板的「有没有待消费导入」）只判 length，
     // 三态里「没有」就是明确的 `[]`。
     pendingReferences: [],
+    referenceSlots: [],
     updatedAt: 0,
   }
 }
@@ -169,6 +186,38 @@ export function coercePendingReferences(value: unknown): string[] {
 }
 
 /**
+ * 收敛「参考图角色标签」。
+ *
+ * 只认 `{index, role, label, needFullBody}` 这一种形状：角色必须是三种之一，编号 1–16，
+ * label 限长（它是画在缩略图角上的几个字）。**编号保持原样、不重排** —— 编号是反推给的，
+ * 宿主重排就会和提示词里的「参考图 N」对不上。
+ */
+export function coerceReferenceSlots(value: unknown): ReferenceSlotPlan[] {
+  if (!Array.isArray(value)) return []
+  const roles: ReferenceSlotPlan['role'][] = ['face', 'clothing', 'pose']
+  const out: ReferenceSlotPlan[] = []
+  for (const item of value) {
+    if (out.length >= MAX_PENDING_REFERENCES) break
+    if (typeof item !== 'object' || item === null) continue
+    const source = item as Record<string, unknown>
+    const index = typeof source.index === 'number' && Number.isInteger(source.index) ? source.index : 0
+    if (index < 1 || index > MAX_PENDING_REFERENCES) continue
+    if (typeof source.role !== 'string' || !roles.includes(source.role as ReferenceSlotPlan['role'])) continue
+    const label = draftText(source.label, 8).trim()
+    if (label === '') continue
+    out.push({
+      index,
+      role: source.role as ReferenceSlotPlan['role'],
+      label,
+      needFullBody: source.needFullBody === true,
+    })
+  }
+  // 同一编号只保留第一条：编号是「第几张图」，重复的只会让标签打架。
+  const seen = new Set<number>()
+  return out.filter((slot) => (seen.has(slot.index) ? false : (seen.add(slot.index), true)))
+}
+
+/**
  * 把任意来源（磁盘文件、PUT body）的字段宽松地收敛成一份草稿。
  * @param raw - 未知来源的对象。
  * @returns 完整的草稿（字段缺失时用空值补齐）。
@@ -210,6 +259,8 @@ export function coercePanelDraft(raw: unknown): PanelDraft {
     lastImageId: draftText(source.lastImageId, 128),
     // 外部导入的待生效参考图。旧文件没有这个键 → `[]`，面板看到 length 0 就什么都不做。
     pendingReferences: coercePendingReferences(source.pendingReferences),
+    // 参考图角色标签：旧文件没有 → `[]`（面板照旧显示「底图」）。
+    referenceSlots: coerceReferenceSlots(source.referenceSlots),
     updatedAt: typeof source.updatedAt === 'number' && Number.isFinite(source.updatedAt) ? source.updatedAt : 0,
   }
 }

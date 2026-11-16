@@ -57,6 +57,13 @@ export interface SkillStatus extends SkillResolution {
   totalBytes: number
   /** `SKILL.md` 的 mtime（毫秒）；拿不到就是 0。 */
   updatedAt: number
+  /**
+   * 当前生效的「裁掉哪些章节」清单。
+   *
+   * 放在状态里不只是给界面看：它同时是「宿主加载的是哪一版构建」的指纹 ——
+   * 补这个字段之前的构建没有它（真机验证时用它一眼确认新代码已加载）。
+   */
+  dropSections: string[]
 }
 
 /** 一节被裁掉的结果。 */
@@ -162,6 +169,7 @@ export async function skillStatus(): Promise<SkillStatus> {
   }
   return {
     ...resolution,
+    dropSections: await resolveDropSections(),
     ready: files.some((file) => file.name === 'SKILL.md'),
     files: files.map((file) => ({ name: file.name, bytes: file.bytes })),
     totalBytes: files.reduce((sum, file) => sum + file.bytes, 0),

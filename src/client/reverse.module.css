@@ -823,6 +823,64 @@
 }
 
 /*
+ * 「高级」折叠行（锁脸强度 + 锁定维度，老板 2026-11-16 拍板收起来）。
+ * 收起时右侧常驻一句现状（`锁脸 中 · 锁 4 项`），所以不展开也知道有没有被动过。
+ */
+.advRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 20px;
+}
+
+.advHead {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 20px;
+  padding: 0 7px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-l2);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.advHead:hover { background: var(--dsw-alias-interactive-bg-hover); }
+
+.advHeadOn {
+  color: var(--dsw-alias-label-primary);
+  border-color: var(--dsw-alias-border-l2);
+}
+
+.advCaret { font-size: 9px; line-height: 1; }
+
+.advSummary {
+  font-size: 10.5px;
+  color: var(--dsw-alias-label-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.advNote {
+  font-size: 10.5px;
+  color: var(--dsw-alias-state-warning-primary, var(--dsw-alias-label-tertiary));
+  white-space: nowrap;
+}
+
+/* 展开后的两行缩进一档，视觉上从属于「高级」。 */
+.advBody {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px 0 0 10px;
+  border-left: 2px solid var(--dsw-alias-border-l3);
+  margin-left: 2px;
+}
+
+/*
  * 替换模式下参数区底部那行小字：「生图需贴 2 张参考图：1 面部 · 2 服装」。
  * 由 Δ 的 referencePlan 生成（需求 FR-6.1），说的是「接下来你要做什么」，不是可选说明。
  */

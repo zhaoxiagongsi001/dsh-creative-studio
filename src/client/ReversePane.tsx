@@ -33,10 +33,11 @@ import {
   saveReverseImage,
   type LoadedReverse,
 } from '../reverse/persist.ts'
-import type { ActiveModelResult, Backend, ReverseCard, ReverseCardGroup, ReverseOptions, ReverseSkillStatus } from './types.ts'
-import { PARAM_NOTE_GROUPS, activeNotes, type ParamNoteGroupId } from '../shared/param-notes.ts'
+import type { ActiveModelResult, Backend, ReferenceSlotPlan, ReverseCard, ReverseCardGroup, ReverseOptions, ReverseSkillStatus } from './types.ts'
+import { PARAM_NOTE_GROUPS, activeNotes, type ActiveNote, type ParamNoteGroupId } from '../shared/param-notes.ts'
 import { clothingIssue, poseSelectable, optionsOf } from '../reverse/spec.ts'
 import { buildDelta, referenceHintText } from '../reverse/delta.ts'
+import { advancedSummary } from './reverse-ui.ts'
 
 /** 后端单例（整个面板共用一份，避免每次渲染重建）。 */
 const backend: Backend = createHttpBackend()
@@ -207,8 +208,14 @@ function renderInline(text: string): React.ReactNode {
 
 /** 反推工作区。 */
 export interface ReversePaneProps {
-  /** 「用这段去生图」：只把提示词交给外壳切模式（源图不带过去，老板 2026-11-08 拍板）。 */
-  onUsePrompt: (text: string) => void
+  /**
+   * 「用这段去生图」：把提示词 + **参考图角色标签**交给外壳切模式。
+   *
+   * 图本身不带过去（源图只是被反推的素材，老板 2026-11-08 拍板），但「这条提示词要求贴
+   * 几张图、第几张是什么角色」必须带过去 —— 生图面板靠它给参考图槽打标签，并做生成前的
+   * 张数校验（需求 FR-7.3 / FR-7.4 / FR-9.2）。
+   */
+  onUsePrompt: (text: string, referenceSlots: ReferenceSlotPlan[]) => void
 }
 
 export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Element {
@@ -246,6 +253,8 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
    */
   const [activeModel, setActiveModel] = useState<ActiveModelResult | undefined>(undefined)
   const [extraOpen, setExtraOpen] = useState(false)
+  /** 「高级」折叠行是否展开（默认收起：锁脸强度 + 锁定维度不是每次都动）。 */
+  const [advancedOpen, setAdvancedOpen] = useState(false)
   /** 反推技能状态（目录 / 文件数 / 更新时间），技能升级后能当场看到是否生效。 */
   const [skill, setSkill] = useState<ReverseSkillStatus | undefined>(undefined)
 
@@ -577,10 +586,42 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
    * 文案与「哪些算当前生效」的推导都在 `src/shared/param-notes.ts`，
    * `scripts/rules-check.mjs` 离线断言防漂移。
    */
+  /**
+   * 本次要贴几张参考图、各是什么角色（与提示词开头的分工表同源）。
+   *
+   * 参数区底部那行小字就靠它：「生图需贴 2 张参考图：1 面部 · 2 服装」。
+   * 抽成 Δ 派生而不是界面自己数，是因为编号顺序（面部 → 服装 → 姿态）只有一处定义。
+   */
+  const delta = useMemo(() => buildDelta(options), [options])
+  const referenceHint = referenceHintText(delta)
+  /**
+   * 被档位冲突自动撤下的锁定维度（B2 锁服装 / A3·C2 锁姿态）。
+   *
+   * 界面上**必须看得见**：用户勾了「姿态」却因为选了 C2 被撤，不说明就是「我勾了怎么没生效」。
+   * 与提示词里那句「已自动撤下」同源（都来自 Δ），不会一个说撤了一个没说。
+   */
+  const droppedLocks = delta.locks.dropped.map((item) => item.dimension)
+
   const [notesOpen, setNotesOpen] = useState(true)
   const [atlasOpen, setAtlasOpen] = useState(false)
   /** 最近改动过的参数组（「参数影响」条把它排到第一行）。 */
   const [lastTouched, setLastTouched] = useState<ParamNoteGroupId | undefined>(undefined)
+  /**
+   * 替换模式下常驻条**必须先说**「生图要贴几张、各是什么角色」（需求 FR-12.2）。
+   *
+   * 反推产出的正文里写着「参考图 1/2/3」，用户在生图时才第一次需要这些编号 ——
+   * 等他在参数区底部找那行小字就太晚了（那行还可能在折叠区下面）。所以放进常驻条第一行。
+   */
+  const referenceNote = useMemo<ActiveNote[]>(() => {
+    if (delta.referencePlan.length === 0) return []
+    return [{
+      key: 'refs:plan',
+      label: `参考图 ${delta.referencePlan.length} 张`,
+      where: '第 1 段归属句',
+      change: referenceHint,
+      effect: '生图时按参考图槽的标签逐张贴',
+    }]
+  }, [delta, referenceHint])
   const notes = useMemo(
     () => activeNotes(
       {
@@ -597,8 +638,9 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
       },
       LOCK_DIMENSIONS,
       DEFAULT_LOCKS,
+      referenceNote,
     ),
-    [options, selectedLocks, selectedCards],
+    [options, selectedLocks, selectedCards, referenceNote],
   )
   /**
    * 排序：最近改动那组排最前（选哪个就先看到哪个的解释），其余保持固定顺序。
@@ -642,13 +684,6 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
   const poseAvailable = poseSelectable(options)
   /** B3 自填的问题提示（通过时为 undefined）。 */
   const clothingProblem = options.clothing === 'B3' ? clothingIssue(options.clothingText ?? '') : undefined
-  /**
-   * 本次要贴几张参考图、各是什么角色（与提示词开头的分工表同源）。
-   *
-   * 参数区底部那行小字就靠它：「生图需贴 2 张参考图：1 面部 · 2 服装」。
-   * 抽成 Δ 派生而不是界面自己数，是因为编号顺序（面部 → 服装 → 姿态）只有一处定义。
-   */
-  const referenceHint = useMemo(() => referenceHintText(buildDelta(options)), [options])
 
   const selectedCount =
     selectedLocks.length
@@ -759,7 +794,7 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
               className={styles.goBtn}
               disabled={currentText === ''}
               title={currentText === '' ? '先反推出一段提示词，再送去生图' : '把这段提示词带进「词 → 图」'}
-              onClick={() => { if (currentText !== '') onUsePrompt(currentText) }}
+              onClick={() => { if (currentText !== '') onUsePrompt(currentText, run.kind === 'done' ? run.referenceSlots : []) }}
             >
               用这段去生图 →
             </button>
@@ -851,22 +886,6 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
                 <i />{mode.label}
               </button>
             ))}
-            {personActive && (
-              <>
-                <span className={styles.cl} style={{ marginLeft: 8 }}>锁脸</span>
-                {LOCK_STRENGTHS.map((strength) => (
-                  <button
-                    key={strength.id}
-                    type="button"
-                    title={strength.hint}
-                    className={`${styles.ck} ${(options.lockStrength ?? 'medium') === strength.id ? styles.ckOn : ''}`}
-                    onClick={() => setOpt('lockStrength', strength.id)}
-                  >
-                    {strength.label}
-                  </button>
-                ))}
-              </>
-            )}
           </div>
 
           {/* 服装三档（B1 保留原图 / B2 跟参考图 / B3 自填，单态：跟参考图时生图阶段贴） */}
@@ -948,19 +967,68 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
             反推只写归属句（需求 FR-1.2 / FR-7）。
           */}
 
-          <div className={styles.optRow}>
-            <span className={styles.cl}>锁定</span>
-            {LOCK_DIMENSIONS.map((dimension) => (
-              <button
-                key={dimension}
-                type="button"
-                className={`${styles.ck} ${selectedLocks.includes(dimension) ? styles.ckOn : ''}`}
-                onClick={() => toggleLock(dimension)}
-              >
-                <i />{dimension}
-              </button>
-            ))}
+          {/*
+            高级（老板 2026-11-16 拍板：锁脸强度 + 锁定维度收进来，默认收起）。
+            收起时右侧常驻一句现状（`锁脸 中 · 锁 4 项`），所以不展开也知道有没有动过。
+          */}
+          <div className={styles.advRow} data-act="advanced">
+            <button
+              type="button"
+              className={`${styles.advHead} ${advancedOpen ? styles.advHeadOn : ''}`}
+              title="锁脸强度与锁定维度：不换人时用不到，默认收起"
+              onClick={() => setAdvancedOpen((open) => !open)}
+            >
+              <span className={styles.advCaret}>{advancedOpen ? '▾' : '▸'}</span>
+              高级
+            </button>
+            <span className={styles.advSummary}>{advancedSummary(options)}</span>
+            {!advancedOpen && droppedLocks.length > 0 && (
+              <span className={styles.advNote}>已自动撤下 {droppedLocks.join('/')}</span>
+            )}
           </div>
+
+          {advancedOpen && (
+            <div className={styles.advBody} data-act="advanced-body">
+              {/*
+                锁脸强度：只在换人时可用（不换人时没有「脸」可锁）。
+                以前它跟在「换人」那一行尾巴上，换人一多按钮就把整行撑满 —— 收进高级更清爽。
+              */}
+              <div className={styles.optRow} style={{ opacity: personActive ? 1 : 0.45 }}>
+                <span className={styles.cl}>锁脸</span>
+                {LOCK_STRENGTHS.map((strength) => (
+                  <button
+                    key={strength.id}
+                    type="button"
+                    disabled={!personActive}
+                    title={personActive ? strength.hint : '锁脸强度只在「换人」时生效：先选 A1/A2/A3'}
+                    className={`${styles.ck} ${personActive && (options.lockStrength ?? 'medium') === strength.id ? styles.ckOn : ''}`}
+                    onClick={() => setOpt('lockStrength', strength.id)}
+                  >
+                    {strength.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className={styles.optRow}>
+                <span className={styles.cl}>锁定</span>
+                {LOCK_DIMENSIONS.map((dimension) => (
+                  <button
+                    key={dimension}
+                    type="button"
+                    className={`${styles.ck} ${selectedLocks.includes(dimension) ? styles.ckOn : ''}`}
+                    onClick={() => toggleLock(dimension)}
+                  >
+                    <i />{dimension}
+                  </button>
+                ))}
+                {droppedLocks.length > 0 && (
+                  <span className={styles.warnText}>
+                    与档位冲突，已自动撤下：{droppedLocks.join('、')}
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
 
           <div className={styles.optRow}>
             <span className={styles.cl}>建议</span>

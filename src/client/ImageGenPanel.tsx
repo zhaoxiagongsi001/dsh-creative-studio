@@ -44,7 +44,7 @@ import { DEFAULT_CONFIG } from './defaults.ts'
 import { HistoryMenu, ResultStage } from './ResultStage.tsx'
 import { LogViewer } from './LogViewer.tsx'
 import { fetchForgePreset, optimizePrompt } from './optimize.ts'
-import { type Backend, type GeneratedImage, type ImageParams, type ModelCapabilities, type ModelOption, type PanelConfig, type PanelDraft, type ParameterField, type RunState } from './types.ts'
+import { type Backend, type GeneratedImage, type ImageParams, type ModelCapabilities, type ModelOption, type PanelConfig, type PanelDraft, type ParameterField, type ReferenceSlotPlan, type RunState } from './types.ts'
 import css from './panel.module.css'
 
 /**
@@ -352,6 +352,13 @@ interface PanelStore {
    */
   extra: Record<string, string>
   references: Reference[]
+  /**
+   * 反推交接过来的参考图角色标签（需求 FR-7.3）。
+   *
+   * 与 `references` 一起放在模块作用域：切模式会让面板卸载重挂，标签不能跟着丢；
+   * 用户手动改参考图时标签不动（它描述的是提示词要什么，不是槽里现在有什么）。
+   */
+  referenceSlots: ReferenceSlotPlan[]
   history: GeneratedImage[]
   /**
    * 最后一次**成功生成**的那张图的 id（`''` = 还没有 / 已清空）。
@@ -378,6 +385,7 @@ const panelStore: PanelStore = {
   params: { aspectRatio: '16:9', resolution: '1K', count: '1', quality: '高' },
   extra: {},
   references: [],
+  referenceSlots: [],
   history: [],
   // 空 = 还没有成功生成过（或用户清空过）。舞台恢复的候选就是它。
   lastImageId: '',
@@ -413,6 +421,8 @@ export function ImageGenPanel(): React.JSX.Element {
   const [params, setParams] = useState(panelStore.params)
   const [extra, setExtra] = useState(panelStore.extra)
   const [references, setReferences] = useState<Reference[]>(panelStore.references)
+  /** 参考图角色标签（反推交接过来才有；见 panelStore.referenceSlots 的注释）。 */
+  const [referenceSlots, setReferenceSlots] = useState<ReferenceSlotPlan[]>(panelStore.referenceSlots)
   const [history, setHistory] = useState<GeneratedImage[]>(panelStore.history)
   /**
    * 「最后一次成功生成的那张图」的 id（舞台恢复的候选，见 {@link stageImageIdFor}）。
@@ -544,6 +554,7 @@ export function ImageGenPanel(): React.JSX.Element {
   useEffect(() => { panelStore.params = params }, [params])
   useEffect(() => { panelStore.extra = extra }, [extra])
   useEffect(() => { panelStore.references = references }, [references])
+  useEffect(() => { panelStore.referenceSlots = referenceSlots }, [referenceSlots])
   useEffect(() => { panelStore.history = history }, [history])
   useEffect(() => { panelStore.lastImageId = lastImageId }, [lastImageId])
   useEffect(() => { panelStore.config = config }, [config])
@@ -577,12 +588,16 @@ export function ImageGenPanel(): React.JSX.Element {
     if (draft === undefined) {
       setLastGeneratedPrompt('')
       setPrompt('')
+      setReferenceSlots([])
       return
     }
     setLastGeneratedPrompt(draft.lastGeneratedPrompt)
     setParams(draft.params)
     setExtra(draft.extra)
     setPrompt(promptForEntry(draft))
+    // 参考图角色标签：草稿里有就用它（反推交接过来的），没有就清掉 —— 老草稿不该继续
+    // 沿用上一次的标签，否则「提示词要 2 张、标签还是上一轮的 3 张」比没标签更误导。
+    setReferenceSlots(draft.referenceSlots ?? [])
     // 草稿里的取值可能来自另一个模型 —— 让收敛 effect 补跑一次（见 snapEpoch）。
     setSnapEpoch((epoch) => epoch + 1)
   }, [])
@@ -622,11 +637,13 @@ export function ImageGenPanel(): React.JSX.Element {
       dataUrl,
     }))
     setReferences(imported)
+    // 角色标签跟着导入一起消费（需求 FR-9.2）；随后回写草稿时清空。
+    setReferenceSlots(draft.referenceSlots ?? [])
     setPrompt(draft.prompt)
 
     // 回写「已消费」的草稿。**不能**等 400 ms 防抖：它的依赖里没有 references，
     // 导入这批图如果不改提示词/参数，防抖根本不会触发，待生效字段就会一直留着。
-    void backend.saveDraft({ ...draft, pendingReferences: [] })
+    void backend.saveDraft({ ...draft, pendingReferences: [], referenceSlots: [] })
   }, [])
 
   // 首次挂载：读配置、历史与草稿。
@@ -904,20 +921,43 @@ export function ImageGenPanel(): React.JSX.Element {
       return
     }
     /**
-     * 反推的提示词里写了「参考图 N」时，生图阶段必须真有 N 张参考图。
+     * 反推的提示词里写了「参考图 N」时，生图阶段必须真有 N 张参考图（需求 FR-7.4 / NFR-7）。
      *
      * 为什么要在生成前拦：反推产出里只要启用替换维度，正文就会写「取自参考图 N」，
      * 那是留给生图时贴的图。忘了贴就点生成，模型会把「参考图 N」当成描述里的一句空话，
      * 于是脸/衣服/姿势全按文字走 —— 出来的就是原图那个人，看着像插件坏了
      * （老板 2026-11-16 反馈的正是这个观感）。
      *
-     * 现在只拦「一张都没贴」这一种最明显的漏贴；**按张数逐张校验**（提示词要 3 张、
-     * 槽里只有 2 张也要拦）属于批二（需求 FR-7.4 / NFR-7），要等参考图槽带上角色标签
-     * 一起做，否则「还差第几张」说不清楚。
+     * 三段校验，每一段都给**能照着做**的那句话：
+     *  1. 提示词要 N 张、槽里不够 → 点名「还差第几张（什么角色）」（角色来自反推交接的标签）；
+     *  2. 当前模型最多 M 张 < 需要 N 张 → 说明上限，建议换模型或减少替换项；
+     *  3. 单图模型（M = 1）要多项替换 → 明确说「只能贴 1 张，请减少替换项」。
      */
-    const mentionsReference = /参考图\s*\d/.test(prompt)
-    if (mentionsReference && references.length === 0) {
-      notify('这条提示词里写的是「参考图 1」，但参考图槽是空的：先贴目标人物图再生成（不想贴就把那句删掉）', 'err')
+    const requiredRefs = ((): number => {
+      let max = 0
+      for (const match of prompt.matchAll(/参考图\s*(\d)/g)) max = Math.max(max, Number(match[1]))
+      // 分工表也算依据：提示词若被用户改掉了归属句，标签里那份需求仍然成立。
+      for (const slot of referenceSlots) max = Math.max(max, slot.index)
+      return Number.isFinite(max) ? max : 0
+    })()
+    if (requiredRefs > references.length) {
+      const missingIndex = references.length + 1
+      const missingSlot = referenceSlots.find((slot) => slot.index === missingIndex)
+      const label = missingSlot === undefined ? '参考图' : `${missingSlot.index} ${missingSlot.label}`
+      const roleHint = missingSlot?.needFullBody === true ? '（这张要能看清全身）' : ''
+      notify(
+        `这条提示词要求 ${requiredRefs} 张参考图，还差第 ${missingIndex} 张（${label}）${roleHint}：先贴进参考图槽再生成`,
+        'err',
+      )
+      return
+    }
+    if (requiredRefs > refLimit) {
+      notify(
+        refLimit <= 1
+          ? `「${config.model}」是单图模型，只能贴 1 张参考图，这条提示词要 ${requiredRefs} 张：换一个支持多图的模型，或减少替换项（比如只换脸不换衣）`
+          : `「${config.model}」最多贴 ${refLimit} 张参考图，这条提示词要 ${requiredRefs} 张：换模型或减少替换项`,
+        'err',
+      )
       return
     }
     /**
@@ -1313,6 +1353,7 @@ export function ImageGenPanel(): React.JSX.Element {
             canUndo={undoPrompt !== undefined}
             onUndo={undoOptimize}
             references={references}
+        referenceSlots={referenceSlots}
             onAddReference={(name, dataUrl, note) => {
               if (references.length >= refLimit) return
               markTouched()

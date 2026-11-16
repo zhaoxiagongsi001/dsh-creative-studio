@@ -30,6 +30,7 @@ import {
   type ModelOption,
   type PanelConfig,
   type PanelDraft,
+  type ReferenceSlotPlan,
   type ParameterField,
   type Protocol,
   type ProviderOption,
@@ -415,8 +416,36 @@ export function toPanelDraft(raw: unknown): PanelDraft | undefined {
     // 外部导入待面板消费的参考图。宿主已经收敛过一遍（条数/单张上限），这里是最后
     // 一道防线：过滤掉非字符串与非 data URL，免得一个坏值让参考图槽渲染成裂图。
     pendingReferences: toPendingReferences(source.pendingReferences),
+    // 参考图角色标签（`1 面部` 这种）。旧宿主 / 旧草稿没有这个键 → `[]`。
+    referenceSlots: toReferenceSlots(source.referenceSlots),
     updatedAt: typeof source.updatedAt === 'number' && Number.isFinite(source.updatedAt) ? source.updatedAt : 0,
   }
+}
+
+/**
+ * 收敛草稿里的参考图角色标签。
+ *
+ * 与宿主 `coerceReferenceSlots` 同口径（角色三种、编号 1–16、label 非空、编号不重排），
+ * 这里再收一遍是因为草稿文件可能被手改过，而标签错位比没标签更误导。
+ */
+function toReferenceSlots(raw: unknown): ReferenceSlotPlan[] {
+  if (!Array.isArray(raw)) return []
+  const roles: ReferenceSlotPlan['role'][] = ['face', 'clothing', 'pose']
+  const out: ReferenceSlotPlan[] = []
+  const seen = new Set<number>()
+  for (const item of raw) {
+    if (out.length >= MAX_PENDING_REFERENCES) break
+    if (typeof item !== 'object' || item === null) continue
+    const source = item as Record<string, unknown>
+    const index = typeof source.index === 'number' && Number.isInteger(source.index) ? source.index : 0
+    if (index < 1 || index > MAX_PENDING_REFERENCES || seen.has(index)) continue
+    if (typeof source.role !== 'string' || !roles.includes(source.role as ReferenceSlotPlan['role'])) continue
+    const label = asString(source.label, '').trim()
+    if (label === '') continue
+    seen.add(index)
+    out.push({ index, role: source.role as ReferenceSlotPlan['role'], label, needFullBody: source.needFullBody === true })
+  }
+  return out
 }
 
 /** 客户端侧 `pendingReferences` 的兜底上限（与 `Composer.tsx` 的网关硬限同值）。 */
@@ -681,6 +710,20 @@ export function createHttpBackend(): Backend {
           ? { warnings: body.warnings.filter((item: unknown): item is string => typeof item === 'string') }
           : {},
         ...typeof body.elapsedMs === 'number' ? { elapsedMs: body.elapsedMs } : {},
+        // v0.3.0：参考图分工（界面提示 + 生图槽标签 + 生成前校验都靠它）。
+        ...typeof body.mode === 'string' ? { mode: body.mode as 'copy' | 'replace' | 'create' } : {},
+        ...Array.isArray(body.referencePlan)
+          ? {
+              referencePlan: body.referencePlan.filter(
+                (item: unknown): item is NonNullable<ReverseResult['referencePlan']>[number] =>
+                  typeof item === 'object' && item !== null,
+              ),
+            }
+          : {},
+        ...Array.isArray(body.referenceLabels)
+          ? { referenceLabels: body.referenceLabels.filter((item: unknown): item is string => typeof item === 'string') }
+          : {},
+        ...typeof body.referenceHint === 'string' ? { referenceHint: body.referenceHint } : {},
         ...typeof body.code === 'string' ? { code: body.code } : {},
         ...typeof body.message === 'string' ? { message: body.message } : {},
       }
