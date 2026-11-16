@@ -86,10 +86,14 @@ export function renderL1(delta: Delta): SystemLayer {
   if (delta.referencePlan.length === 0) {
     lines.push('本次**不需要**贴参考图：正文里不要出现「参考图 N」这类归属句，所有维度按原图如实写。')
   } else {
-    lines.push(referencePlanText(delta).join('\n'))
+    const planLines = referencePlanText(delta)
+    lines.push(planLines.join('\n'))
     // 需求 FR-7.2：这份分工表必须**原样出现在提示词开头**（用户复制去生图时要看到）。
     // 放在 # 0 段内部而不是协议之外，是为了不破坏「前两行类型/卡片 + # 0–# 6」的输出协议。
-    lines.push('请把上面这份分工表**原样照抄**到 `# 0` 段开头（三行，编号与角色一字不改），再写 0 段其余内容。')
+    // 行数不写死：只换一项时只有「表头 + 1 行」（A3 就是这样），写「三行」会逼模型自己改格式
+    // ——2026-11-16 真机验证里 A3 被改成编号列表，就是这句写死导致的。
+    lines.push(`请把上面这份分工表**逐行照抄**到 \`# 0\` 段开头（${planLines.length} 行，编号与角色一字不改），再写 0 段其余内容。`)
+    lines.push('原图不要编进分工表：分工表只列「生图时会贴的参考图」，原图信息用文字写死。')
     const replacedNames = delta.dimensions
       .filter((item) => item.mark === 'REPLACE')
       .map((item) => DIMENSION_NAME[item.dimension])
