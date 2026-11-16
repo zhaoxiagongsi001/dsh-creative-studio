@@ -624,10 +624,13 @@ check(
   const studioCss = readFileSync(path.join(root, 'src', 'client', 'studio.module.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
   const rootAt = studioCss.indexOf('.root {')
   const rootBlock = rootAt < 0 ? '' : studioCss.slice(rootAt, studioCss.indexOf('}', rootAt))
-  check('插件根节点顶格视口剩余高度（不高于可视区）', /height:\s*var\(--studio-avail-h/.test(rootBlock), rootBlock.slice(0, 90))
+  check('根节点有 100% 兜底高度（首帧不闪塌）', /height:\s*100%/.test(rootBlock), rootBlock.slice(0, 90))
   check('根节点挂 data-studio-root（实测定位用）', panel.includes('data-studio-root'))
   const panelSrc = readFileSync(path.join(root, 'src', 'client', 'StudioPanel.tsx'), 'utf8')
-  check('组件里实测并写入 --studio-avail-h', panelSrc.includes("setProperty('--studio-avail-h'") && panelSrc.includes('window.innerHeight'))
+  // 2026-11-16：外壳给的是「内容高度」，`height: 100%` 会退化成 auto 导致整块面板溢出被切；
+  // 所以组件改用固定定位把面板钉在自己的槽位里。这两条断言守住链路。
+  check('组件用固定定位钉住槽位', panelSrc.includes("style.position = 'fixed'") && panelSrc.includes('window.innerHeight'))
+  check('固定定位的 left/top/width 取自父槽位', panelSrc.includes('getBoundingClientRect()') && panelSrc.includes('parentElement'))
 }
 
 // ------------------------------------------------------------------ 反推面板（图→词）布局回归

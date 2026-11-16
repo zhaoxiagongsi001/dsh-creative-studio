@@ -3,10 +3,10 @@
 .root {
   display: flex;
   flex-direction: column;
-  /* 顶格「视口剩余高度」（由 StudioPanel 实测写入，见那里的注释）：
-     外壳容器是内容高度时，height: 100% 会让面板比窗口还高、底部被切。 */
-  height: var(--studio-avail-h, 100%);
-  max-height: var(--studio-avail-h, 100%);
+  /* 兜底：首帧（脚本还没量出槽位位置前）先按 100% 铺；
+     StudioPanel 挂载后会改成固定定位并写入精确的 left/top/width/height（见那里的注释）。 */
+  height: 100%;
+  max-height: 100%;
   min-height: 0;
   min-width: 0;
   background: var(--dsw-alias-bg-base);
@@ -137,4 +137,16 @@
   min-height: 0;
   display: flex;
   min-width: 0;
+}
+/* 临时诊断小字（布局问题修好后删除）：插件版本 · 实测可用高度。 */
+.buildChip {
+  flex: none;
+  font-size: 10.5px;
+  line-height: 16px;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  color: var(--dsw-alias-label-tertiary);
+  background: var(--dsw-alias-bg-l2);
+  white-space: nowrap;
 }
