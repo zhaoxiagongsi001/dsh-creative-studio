@@ -1,0 +1,3 @@
+# golden 快照是**逐字节**比对的（scripts/golden-check.mjs），
+# 必须钉死 LF：否则 core.autocrlf=true 的机器上 checkout 成 CRLF，快照全红。
+scripts/golden/** eol=lf
