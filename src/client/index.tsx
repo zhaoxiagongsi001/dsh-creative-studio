@@ -99,5 +99,7 @@ export { ImageGenPanel } from './ImageGenPanel.tsx'
 /** 单独导出给 `scripts/render-check.mjs`：要拿自定义参数表验证「哪些字段该渲染」。 */
 export { Composer } from './Composer.tsx'
 /** 单独导出给 `scripts/render-check.mjs`：要断言结果条的行数与内容。 */
-export { HistoryFacts, ResultStage } from './ResultStage.tsx'
+// HistoryStrip 单独出：render-check 要直接渲染 40 条历史，断言自绘滚动条的结构
+// （生图面板在静态渲染时没有历史条目，走不到那个分支）。
+export { HistoryFacts, HistoryStrip, ResultStage } from './ResultStage.tsx'
 export { createHttpBackend, ROUTES } from './api.ts'

@@ -573,7 +573,8 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  margin-top: auto;
+  /* 2026-11-16 老板截图 ④：窗口比工作区高时，钉底的内容会藏到任务栏后面。
+     改成自然流（紧跟参数说明），底边不可见也不影响「模型 / 连接配置」看得见。 */
 }
 
 /*
@@ -658,7 +659,8 @@
  */
 .result {
   display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr);
+  grid-template-rows: auto auto auto;
+  align-content: start;
   gap: 10px;
   min-height: 0;
   min-width: 0;
@@ -1014,8 +1016,7 @@
 /* 历史 */
 .history {
   flex: none;
-  /* 历史落在 `.result` 的 1fr 行里 → 贴底（老板 2026-11-16：下面两行历史）。 */
-  align-self: end;
+  /* 历史紧跟动作条（不再贴底）：窗口底可能被任务栏挡住，贴底会让第二行消失。 */
   padding-top: 10px;
   border-top: 1px solid var(--dsw-alias-border-l1);
   min-width: 0;
@@ -1155,10 +1156,51 @@
   grid-auto-flow: column;
   grid-auto-columns: 76px;
   gap: 8px;
+}
+
+/*
+ * 滚动容器 + **自绘常显滚动条**（老板 2026-11-16 截图 ④）。
+ *
+ * 原生条在 Windows 上是覆盖式的（实测厚度 0px，不悬停看不见），所以：
+ *  - 容器保留 `overflow-x: auto`（滚轮 / 触控板 / shift+滚轮 照旧能用）；
+ *  - 原生条用 `scrollbar-width: none` + `::-webkit-scrollbar { display: none }` 藏掉；
+ *  - 下面 `.scrollTrack / .scrollThumb` 由 `HistoryScroller` 画一条 8px 常驻条，可拖、可点。
+ */
+.historyViewport {
   overflow-x: auto;
   overflow-y: hidden;
-  padding-bottom: 4px;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
 }
+
+.historyViewport::-webkit-scrollbar {
+  display: none;
+}
+
+.historyScroller { min-width: 0; }
+
+.scrollTrack {
+  position: relative;
+  height: 8px;
+  margin-top: 6px;
+  border-radius: 4px;
+  background: var(--dsw-alias-bg-multi-select);
+  cursor: pointer;
+}
+
+.scrollThumb {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--dsw-alias-border-l2);
+  cursor: grab;
+}
+
+.scrollThumb:hover { background: var(--dsw-alias-border-l3); }
+
+.scrollThumb:active { cursor: grabbing; }
 
 .histItem {
   position: relative;

@@ -560,13 +560,57 @@ checkContains(slotsPartial, '加参考图（还差 1 张）', '生图：未满�
   check('.body2 显式定义行（缺它 → 左栏溢出、参数区被裁）', /grid-template-rows:\s*minmax\(0,\s*1fr\)/.test(body2), body2.slice(0, 80))
   const strip = blockOf('.historyStrip')
   check('历史条：两行 × 横向滚动（老板 Q2-A）', /grid-template-rows:\s*repeat\(2,\s*76px\)/.test(strip) && /grid-auto-flow:\s*column/.test(strip), strip.slice(0, 80))
+  const viewport = blockOf('.historyViewport')
+  check(
+    '滚动容器：收起原生覆盖式滚动条（Windows 上它平时看不见）',
+    /overflow-x:\s*auto/.test(viewport) && /scrollbar-width:\s*none/.test(viewport) && panelCss.includes('.historyViewport::-webkit-scrollbar'),
+    viewport.slice(0, 80),
+  )
+  const track = blockOf('.scrollTrack')
+  const thumb = blockOf('.scrollThumb')
+  check(
+    '自绘常显滚动条：8px 轨道 + 可拖拇指（老板截图 ④）',
+    /height:\s*8px/.test(track) && /position:\s*absolute/.test(thumb) && /cursor:\s*grab/.test(thumb),
+    `${track.slice(0, 40)} | ${thumb.slice(0, 40)}`,
+  )
   check('预览高度上限走 CSS 变量（窗口变矮时统一收）', blockOf('.result').includes('--stage-max-h') && blockOf('.stage').includes('var(--stage-max-h)'))
   check('短窗口下调预览上限（防预览与两行历史打架）', /@media \(max-height: 740px\)/.test(panelCss))
   check('提示词块有高度上限（不把整栏吃掉）', /max-height:\s*\d+px/.test(blockOf('.fieldPrompt')), blockOf('.fieldPrompt'))
   check('左栏仍可滚动兜底（极矮窗口不裁内容）', /overflow:\s*auto/.test(blockOf('.composer')))
 }
 
+// 历史条结构（2026-11-16 截图 ④）：40 条历史 → 两行网格 + 自绘滚动条的挂载点。
+//
+// 自绘拇指要量 layout 才出现（静态渲染里 clientWidth = 0），所以这里只断言**结构**：
+// 条目确实在滚动容器里（`data-act="history-viewport"`），容器是两行网格；
+// 滚动条本体的样式由上面那组 CSS 断言兜底。
+const fakeHistory = Array.from({ length: 40 }, (_, index) => ({
+  id: `hist-${index}`,
+  art: 'portrait',
+  size: '864 × 1536',
+  cost: 0.0349,
+  seconds: 28,
+  prompt: '测试',
+  aspectRatio: '9:16',
+  resolution: '1K',
+  createdAt: 1_760_000_000_000 - index * 60_000,
+}))
+const historyMarkup = render(h(clientExports.HistoryStrip, {
+  items: fakeHistory,
+  selectedId: undefined,
+  onSelect: () => {},
+  onClear: () => {},
+}), 'HistoryStrip（40 条）')
+checkContains(historyMarkup, 'data-act="history-viewport"', '历史条：条目渲染在横向滚动容器里')
+checkContains(historyMarkup, '最近 40 张', '历史条：计数写的是条目数')
+check(
+  '历史条：40 条全部渲染（不截断）',
+  (historyMarkup.match(/aria-current|class="[^"]*histItem/g) ?? []).length >= 40,
+  `条目 DOM 数=${(historyMarkup.match(/histItem/g) ?? []).length}`,
+)
+
 // 侧栏那一行的 label 是函数：壳每次取都会调，第二次取必须还是同一个值。
+
 check(
   'label() 可重复调用且结果稳定',
   sidebar?.options?.label?.() === '图像创作' && sidebar?.options?.label?.() === '图像创作',

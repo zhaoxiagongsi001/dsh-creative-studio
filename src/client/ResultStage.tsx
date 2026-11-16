@@ -12,7 +12,7 @@
  *  3. 出错时保留提示词与参数（上层负责），错误原文原样展示不做美化 ——
  *     提供商的话比我们的转述更有用。
  */
-import { useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Art } from './art.tsx'
 import { CheckIcon, ClockIcon, CoinIcon, CopyIcon, EmptyGlyphIcon, ErrorGlyphIcon, OpenIcon, RetryIcon, SaveIcon, WarnIcon } from './icons.tsx'
 import { factListOf, factTextOf, type FieldFact } from './labels.ts'
@@ -409,6 +409,99 @@ export interface HistoryStripProps {
   onContextMenu?: (image: GeneratedImage, position: { x: number; y: number }) => void
 }
 
+/**
+ * 常显横向滚动条（自绘）。
+ *
+ * 老板 2026-11-16 截图 ④：「左右拉动选择，同时底部带有横向滚动条」。
+ * Windows / Chromium 的原生横条是**覆盖式**的 —— 不悬停就看不见（实测滚动条厚度 0px），
+ * 用户以为拖不动、找不到滚动条。所以这里自己画一条：8px 轨道 + 可拖拇指，常驻可见。
+ *
+ * 原生滚动仍然保留（`overflow-x: auto`），只是把原生条用 CSS 藏掉 —— 滚轮 / 触控板 /
+ * shift+滚轮 照旧能用，自绘条只是多一条「看得见、抓得住」的入口。
+ */
+function HistoryScroller(props: { children: React.ReactNode; itemCount: number }): React.JSX.Element {
+  const viewport = useRef<HTMLDivElement | null>(null)
+  const [thumb, setThumb] = useState({ width: 0, left: 0, track: 0 })
+  /** 拖动中：记录起点，避免每帧读 state 造成抖动。 */
+  const drag = useRef<{ startX: number; startScroll: number } | null>(null)
+
+  const sync = useCallback((): void => {
+    const el = viewport.current
+    if (el === null) return
+    const { scrollWidth, clientWidth, scrollLeft } = el
+    if (scrollWidth <= clientWidth + 1) {
+      setThumb((prev) => (prev.width === 0 && prev.track === clientWidth ? prev : { width: 0, left: 0, track: clientWidth }))
+      return
+    }
+    const track = clientWidth
+    // 拇指最少 36px：图多到几百张时按比例算出来只有几像素，抓不住。
+    const width = Math.max(36, Math.round((clientWidth / scrollWidth) * track))
+    const maxScroll = scrollWidth - clientWidth
+    const left = Math.round((Math.min(Math.max(scrollLeft, 0), maxScroll) / maxScroll) * (track - width))
+    setThumb((prev) => (prev.width === width && prev.left === left && prev.track === track ? prev : { width, left, track }))
+  }, [])
+
+  // 首次渲染后、条目变化后、容器尺寸变化后都要重算拇指。
+  useEffect(() => {
+    sync()
+    const el = viewport.current
+    if (el === null || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => { sync() })
+    observer.observe(el)
+    return () => { observer.disconnect() }
+  }, [sync, props.itemCount])
+
+  const onThumbDown = (event: React.PointerEvent<HTMLDivElement>): void => {
+    const el = viewport.current
+    if (el === null) return
+    event.preventDefault()
+    event.currentTarget.setPointerCapture(event.pointerId)
+    drag.current = { startX: event.clientX, startScroll: el.scrollLeft }
+  }
+
+  const onThumbMove = (event: React.PointerEvent<HTMLDivElement>): void => {
+    const el = viewport.current
+    const start = drag.current
+    if (el === null || start === null) return
+    const span = thumb.track - thumb.width
+    if (span <= 0) return
+    const maxScroll = el.scrollWidth - el.clientWidth
+    el.scrollLeft = start.startScroll + ((event.clientX - start.startX) / span) * maxScroll
+  }
+
+  const endDrag = (): void => { drag.current = null }
+
+  /** 点轨道空白处 = 把拇指跳过去并居中到那个位置。 */
+  const onTrackDown = (event: React.MouseEvent<HTMLDivElement>): void => {
+    const el = viewport.current
+    if (el === null || thumb.width === 0) return
+    const rect = event.currentTarget.getBoundingClientRect()
+    const ratio = (event.clientX - rect.left - thumb.width / 2) / Math.max(1, thumb.track - thumb.width)
+    el.scrollLeft = Math.min(Math.max(ratio, 0), 1) * (el.scrollWidth - el.clientWidth)
+  }
+
+  return (
+    <div className={css.historyScroller}>
+      <div ref={viewport} className={css.historyViewport} onScroll={sync} data-act="history-viewport">
+        {props.children}
+      </div>
+      {thumb.width > 0 && (
+        <div className={css.scrollTrack} onMouseDown={onTrackDown} data-act="history-scrollbar">
+          <div
+            className={css.scrollThumb}
+            style={{ width: `${thumb.width}px`, transform: `translateX(${thumb.left}px)` }}
+            onPointerDown={onThumbDown}
+            onPointerMove={onThumbMove}
+            onPointerUp={endDrag}
+            onPointerCancel={endDrag}
+            role="presentation"
+          />
+        </div>
+      )}
+    </div>
+  )
+}
+
 /** 底部历史条。 */
 export function HistoryStrip(props: HistoryStripProps): React.JSX.Element {
   return (
@@ -433,30 +526,32 @@ export function HistoryStrip(props: HistoryStripProps): React.JSX.Element {
         )}
         <button className={css.clear} type="button" onClick={props.onClear}>清空</button>
       </div>
-      <div className={css.historyStrip}>
-        {props.items.length === 0 && (
-          <span className={css.stageDesc}>还没有历史记录。</span>
-        )}
-        {props.items.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            className={css.histItem}
-            aria-current={item.id === props.selectedId}
-            title={`${formatTime(item.createdAt)} · ${formatCost(item.cost)}（右键更多操作）`}
-            onClick={() => { props.onSelect(item) }}
-            onContextMenu={(event) => {
-              if (props.onContextMenu === undefined) return
-              // 接管浏览器默认菜单：历史图的右键菜单是本插件的功能位。
-              event.preventDefault()
-              props.onContextMenu(item, { x: event.clientX, y: event.clientY })
-            }}
-          >
-            <ImageOrArt image={item} variant="thumb" />
-            <span className={css.hcost}>{item.cost === undefined ? '—' : `$${item.cost.toFixed(4)}`}</span>
-          </button>
-        ))}
-      </div>
+      <HistoryScroller itemCount={props.items.length}>
+        <div className={css.historyStrip}>
+          {props.items.length === 0 && (
+            <span className={css.stageDesc}>还没有历史记录。</span>
+          )}
+          {props.items.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={css.histItem}
+              aria-current={item.id === props.selectedId}
+              title={`${formatTime(item.createdAt)} · ${formatCost(item.cost)}（右键更多操作）`}
+              onClick={() => { props.onSelect(item) }}
+              onContextMenu={(event) => {
+                if (props.onContextMenu === undefined) return
+                // 接管浏览器默认菜单：历史图的右键菜单是本插件的功能位。
+                event.preventDefault()
+                props.onContextMenu(item, { x: event.clientX, y: event.clientY })
+              }}
+            >
+              <ImageOrArt image={item} variant="thumb" />
+              <span className={css.hcost}>{item.cost === undefined ? '—' : `$${item.cost.toFixed(4)}`}</span>
+            </button>
+          ))}
+        </div>
+      </HistoryScroller>
     </div>
   )
 }
