@@ -174,11 +174,12 @@ function poseLine(delta: Delta, context: SlotContext, options: ReverseOptions): 
     return fillSlots(option?.fragment ?? '', context)
   }
   if (pose.mark === 'REPLACE') {
-    const option = specOption('pose', options.person === 'A3' ? 'C1' : (options.pose ?? 'C1'))
-    // A3 的姿态由档位自带（取自人物图），措辞要说明「同一张人物图」。
-    if (options.person === 'A3') {
+    // A3 的姿态由档位自带（与面部同一张人物图），措辞要说明「同源」，不用 C 组的措辞。
+    if (person === 'A3') {
       return `姿态：整体姿态、身体重心、四肢角度与手部动作取自${context.face}（人物图，与面部同源）——姿态句只写这句归属，保留原图机位高度与视线方向；**不要写原图姿态的重心、角度、手部动作细节**，也不要写「姿态按原图」这类句子。`
     }
+    // A2 + C2：措辞取自 spec 的 C2 档位句（编号由 Δ 注入）。
+    const option = specOption('pose', 'C2')
     return fillSlots(option?.fragment ?? '', context)
   }
   // KEEP
@@ -256,7 +257,11 @@ function locksBlock(delta: Delta): string {
     lines.push(`【锁定】以下维度必须原样保留，并在 6-约束条件里列为「必须保留」：${kept.join('、')}。`)
   }
   if (dropped.length > 0) {
-    lines.push(`【锁定 · 自动撤下】${dropped.map((item) => `${item.dimension}（${item.reason}）`).join('；')}`)
+    // 需求 FR-2.3：撤下的锁定项要**在 6 段注明原因**，否则用户会以为「我明明勾了怎么没生效」。
+    lines.push(
+      `【锁定 · 自动撤下】${dropped.map((item) => `${item.dimension}（${item.reason}）`).join('；')}`
+      + '。请在 6-约束条件里提一句「这几项由档位决定，未锁原图」，不要静默丢掉。',
+    )
   }
   return lines.join('\n')
 }
