@@ -245,7 +245,7 @@
  * 没有上限时它会涨到 398px（960 高的窗口里占了半栏），参数区虽已不再被裁，但整栏
  * 重心被输入框吃掉。`max-height` 封顶后，多出来的高度由 `.actions { margin-top: auto }`
  * 收走 —— 模型 / 连接配置仍钉在最底部，中间留呼吸空隙。 */
-.fieldPrompt { flex: 1 1 auto; min-height: 0; max-height: 320px; }
+.fieldPrompt { flex: 1 1 auto; min-height: 0; max-height: min(480px, calc(100vh - 500px)); }
 
 .fieldLabel {
   display: flex;
@@ -659,31 +659,22 @@
  */
 .result {
   display: grid;
-  grid-template-rows: auto auto auto;
-  align-content: start;
+  grid-template-rows: minmax(0, 1fr) auto auto;
   gap: 10px;
   min-height: 0;
   min-width: 0;
   padding: 12px 20px;
   overflow: hidden;
   /*
-   * 预览高度上限（老板 Q1-B：最大 420px 高）。**单源**：舞台的 `max-height` 与
-   * 图片的宽度换算都读它（`ResultStage.tsx` 里 width = min(…, var(--stage-max-h) × 比例)）。
-   * 窗口变矮时用媒体查询下调 —— 否则 420 的预览 + 两行历史会在 600 高的窗口里打架。
+   * 预览高度上限（老板 2026-11-16：400 高已经不够看，红框处还空）。
+   * **单源**：舞台的 `max-height` 与图片宽度换算都读它
+   * （`ResultStage.tsx` 里 width = min(…, var(--stage-max-h) × 比例)）。
+   *
+   * 取「窗口高度 - 固定开销」而不是写死数字：下面的动作条 + 两行历史 + 内边距大约
+   * 占 400px，剩下的全给预览 —— 于是窗口多高预览就多吃多少，底部不再留空；
+   * 同时封顶 560px（再大就变成看照片而不是工作台了）。
    */
-  --stage-max-h: 420px;
-}
-
-@media (max-height: 860px) {
-  .result { --stage-max-h: 360px; }
-}
-
-@media (max-height: 740px) {
-  .result { --stage-max-h: 300px; }
-}
-
-@media (max-height: 640px) {
-  .result { --stage-max-h: 240px; }
+  --stage-max-h: 560px;
 }
 
 .stage {

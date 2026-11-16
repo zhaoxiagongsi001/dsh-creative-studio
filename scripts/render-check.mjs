@@ -573,9 +573,13 @@ checkContains(slotsPartial, '加参考图（还差 1 张）', '生图：未满�
     /height:\s*8px/.test(track) && /position:\s*absolute/.test(thumb) && /cursor:\s*grab/.test(thumb),
     `${track.slice(0, 40)} | ${thumb.slice(0, 40)}`,
   )
-  check('预览高度上限走 CSS 变量（窗口变矮时统一收）', blockOf('.result').includes('--stage-max-h') && blockOf('.stage').includes('var(--stage-max-h)'))
-  check('短窗口下调预览上限（防预览与两行历史打架）', /@media \(max-height: 740px\)/.test(panelCss))
-  check('提示词块有高度上限（不把整栏吃掉）', /max-height:\s*\d+px/.test(blockOf('.fieldPrompt')), blockOf('.fieldPrompt'))
+  check('预览高度上限走 CSS 变量（图片宽度按它换算）', blockOf('.result').includes('--stage-max-h') && blockOf('.stage').includes('var(--stage-max-h)'))
+  // 2026-11-16 老板：「红框位置还有点空」→ 改成预览吃满剩余行高、只留 560px 上限；
+  // 行模板必须是「可缩的 1fr + 两条定高」，否则预览不再自适应（要么留空、要么把历史挤掉）。
+  const resultBlock = blockOf('.result')
+  check('结果区：预览行弹性、动作条与历史定高', /grid-template-rows:\s*minmax\(0,\s*1fr\)\s+auto\s+auto/.test(resultBlock), resultBlock.slice(0, 80))
+  check('预览有像素上限（别变成看照片）', /--stage-max-h:\s*\d+px/.test(resultBlock), resultBlock.slice(0, 80))
+  check('提示词块随窗口高度自适应（吃掉左栏空白）', /max-height:\s*min\(/.test(blockOf('.fieldPrompt')), blockOf('.fieldPrompt'))
   check('左栏仍可滚动兜底（极矮窗口不裁内容）', /overflow:\s*auto/.test(blockOf('.composer')))
 }
 
