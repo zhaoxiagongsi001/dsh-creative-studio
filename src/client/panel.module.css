@@ -226,13 +226,35 @@
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
+  gap: 0;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+/*
+ * 内容区（提示词 / 参考图 / 生成 / 参数）：**只有它滚**。
+ * 模型行在它外面（`.actions`），所以永远不会被顶出屏幕（老板 2026-11-16 截图 ⑥）。
+ */
+.composerBody {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
   gap: 12px;
   min-height: 0;
   min-width: 0;
-  /* 左栏目标：一屏看完、不出滚动条（老板 2026-11-16）。内边距收紧 4px，
-     配合下面提示词框的最低高度降低，把参数区抬进可视区。 */
-  padding: 12px 16px 12px 20px;
-  overflow: auto;
+  padding: 12px 16px 8px 20px;
+  overflow-y: auto;
+  /* 覆盖式滚动条在 Windows 上平时看不见，给个细常显条，让人知道这里能滚。 */
+  scrollbar-width: thin;
+}
+
+.actions {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px 16px 12px 20px;
 }
 
 .field { display: flex; flex-direction: column; gap: 6px; }
@@ -245,7 +267,7 @@
  * 没有上限时它会涨到 398px（960 高的窗口里占了半栏），参数区虽已不再被裁，但整栏
  * 重心被输入框吃掉。`max-height` 封顶后，多出来的高度由 `.actions { margin-top: auto }`
  * 收走 —— 模型 / 连接配置仍钉在最底部，中间留呼吸空隙。 */
-.fieldPrompt { flex: 1 1 auto; min-height: 0; max-height: min(480px, calc(100vh - 500px)); }
+.fieldPrompt { flex: 1 1 auto; min-height: 0; max-height: 620px; }
 
 .fieldLabel {
   display: flex;
@@ -569,13 +591,6 @@
 .toggleText { color: var(--dsw-alias-label-secondary); }
 
 /* 生成 */
-.actions {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  /* 2026-11-16 老板截图 ④：窗口比工作区高时，钉底的内容会藏到任务栏后面。
-     改成自然流（紧跟参数说明），底边不可见也不影响「模型 / 连接配置」看得见。 */
-}
 
 /*
  * 生成入口块：按钮 + 本次参数摘要 + 两条前置提示。
@@ -674,7 +689,9 @@
    * 占 400px，剩下的全给预览 —— 于是窗口多高预览就多吃多少，底部不再留空；
    * 同时封顶 560px（再大就变成看照片而不是工作台了）。
    */
-  --stage-max-h: 560px;
+  /* 只当上限用：真实高度由「弹性预览行」给（窗口多高就多大），这样不再有像素猜错的风险。
+     640 是天花板 —— 再高就变成纯看图、动作条会被挤走。 */
+  --stage-max-h: 640px;
 }
 
 .stage {
@@ -1007,6 +1024,8 @@
 /* 历史 */
 .history {
   flex: none;
+  /* 定高行：不许把网格撑破（两行缩略 + 头部 + 自绘滚动条 ≈ 210px）。 */
+  min-height: 0;
   /* 历史紧跟动作条（不再贴底）：窗口底可能被任务栏挡住，贴底会让第二行消失。 */
   padding-top: 10px;
   border-top: 1px solid var(--dsw-alias-border-l1);

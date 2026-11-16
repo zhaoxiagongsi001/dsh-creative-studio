@@ -579,8 +579,12 @@ checkContains(slotsPartial, '加参考图（还差 1 张）', '生图：未满�
   const resultBlock = blockOf('.result')
   check('结果区：预览行弹性、动作条与历史定高', /grid-template-rows:\s*minmax\(0,\s*1fr\)\s+auto\s+auto/.test(resultBlock), resultBlock.slice(0, 80))
   check('预览有像素上限（别变成看照片）', /--stage-max-h:\s*\d+px/.test(resultBlock), resultBlock.slice(0, 80))
-  check('提示词块随窗口高度自适应（吃掉左栏空白）', /max-height:\s*min\(/.test(blockOf('.fieldPrompt')), blockOf('.fieldPrompt'))
-  check('左栏仍可滚动兜底（极矮窗口不裁内容）', /overflow:\s*auto/.test(blockOf('.composer')))
+  check('提示词块吃掉内容区剩余高度（不吃满整栏也就不留空）', /flex:\s*1 1 auto/.test(blockOf('.fieldPrompt')) && /min-height:\s*0/.test(blockOf('.fieldPrompt')), blockOf('.fieldPrompt'))
+  // 2026-11-16 截图 ⑥ 的教训：模型行一旦留在滚动区里，内容高一点点就被顶出屏幕（看起来像功能没了）。
+  // 结构必须保持「内容滚动 / 模型行固定」两层：滚动只发生在 .composerBody，.actions 不许被压缩。
+  check('滚动只发生在内容区（.composerBody）', /overflow-y:\s*auto/.test(blockOf('.composerBody')), blockOf('.composerBody').slice(0, 80))
+  check('左栏外层自身不滚（避免第二层裁切）', /overflow:\s*hidden/.test(blockOf('.composer')))
+  check('模型行固定不压缩（永远不会被顶出屏幕）', /flex:\s*none/.test(blockOf('.actions')), blockOf('.actions').slice(0, 80))
 }
 
 // 历史条结构（2026-11-16 截图 ④）：40 条历史 → 两行网格 + 自绘滚动条的挂载点。

@@ -843,9 +843,18 @@ export function Composer(props: ComposerProps): React.JSX.Element {
 
   return (
     <section className={css.composer}>
-      {/* 提示词块撑满左栏的剩余高度（2026-11-16 老板截图 ②）：下面那块空白原来
+      {/*
+       * 上：可滚动的内容区（提示词 / 参考图 / 生成 / 参数）。
+       * 下：模型行与「连接配置」**固定在左栏底部、不参与滚动**。
+       *
+       * 2026-11-16 老板截图 ⑥ 的教训：之前模型行是滚动区里的最后一项，只要内容
+       * 比可视区高一点点，它就被顶出屏幕（看起来像「功能没了」）。把它挪出滚动容器后，
+       * 无论提示词多长、参数多少行，模型选择永远在视野里。
+       */}
+      <div className={css.composerBody}>
+      {/* 提示词块撑满内容区的剩余高度（2026-11-16 老板截图 ②）：下面那块空白原来
           空在参数区与模型行之间，现在全部给提示词框 —— 其余区块（参考图 / 生成 /
-          参数）自然整体下移，模型行仍钉在最底部。 */}
+          参数）自然整体下移。 */}
       <div className={`${css.field} ${css.fieldPrompt}`}>
         <div className={css.fieldLabel}>
           提示词
@@ -1071,6 +1080,7 @@ export function Composer(props: ComposerProps): React.JSX.Element {
             配置里的输出格式 {props.outputFormat ?? ''} 不在该模型的枚举里，本次不会发送这个字段
           </div>
         )}
+      </div>
       </div>
 
       <div className={css.actions}>
