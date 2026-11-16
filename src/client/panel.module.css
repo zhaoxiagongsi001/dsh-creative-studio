@@ -197,6 +197,9 @@
 .body2 {
   display: grid;
   grid-template-columns: 372px minmax(0, 1fr);
+  /* 行必须显式给：不写时唯一那行按内容撑开，左栏的滚动容器会把整行撑出面板、
+     底部参数区被 .panel{overflow:hidden} 一刀切掉（2026-11-16 老板截图 ③ 的根因）。 */
+  grid-template-rows: minmax(0, 1fr);
   flex: 1;
   min-height: 0;
 }
@@ -223,10 +226,12 @@
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
   min-height: 0;
   min-width: 0;
-  padding: 16px 20px 16px 24px;
+  /* 左栏目标：一屏看完、不出滚动条（老板 2026-11-16）。内边距收紧 4px，
+     配合下面提示词框的最低高度降低，把参数区抬进可视区。 */
+  padding: 12px 16px 12px 20px;
   overflow: auto;
 }
 
@@ -234,8 +239,13 @@
 
 /* 提示词块：吃掉左栏的剩余高度（2026-11-16 老板截图 ②）。
  * 左栏是固定高度 + 弹性列的 flex 容器，`flex: 1` 让这一块把「参数区与模型行之间
- * 那块空白」全部并进来 —— 下面的参考图 / 生成 / 参数自然整体下移。 */
-.fieldPrompt { flex: 1 1 auto; min-height: 0; }
+ * 那块空白」全部并进来 —— 下面的参考图 / 生成 / 参数自然整体下移。
+ *
+ * 2026-11-16 截图 ③ 补一个**上限**：老板要「提示词部分稍微小点，让全部内容可见」。
+ * 没有上限时它会涨到 398px（960 高的窗口里占了半栏），参数区虽已不再被裁，但整栏
+ * 重心被输入框吃掉。`max-height` 封顶后，多出来的高度由 `.actions { margin-top: auto }`
+ * 收走 —— 模型 / 连接配置仍钉在最底部，中间留呼吸空隙。 */
+.fieldPrompt { flex: 1 1 auto; min-height: 0; max-height: 320px; }
 
 .fieldLabel {
   display: flex;
@@ -273,7 +283,9 @@
   display: block;
   flex: 1 1 auto;
   width: 100%;
-  min-height: 118px;
+  /* 提示词框最小高度：从 118 降到 96 —— 它原来是左栏唯一能被压缩的项，
+     矮到 118 就顶住了，于是整栏溢出、参数区被裁。 */
+  min-height: 96px;
   resize: none;
   border: 0;
   outline: 0;
@@ -633,19 +645,53 @@
 
 /* ------------------------------------------------------------ 右：结果区 */
 
+/*
+ * 三行：预览 / 动作条 / 历史。
+ *
+ * 2026-11-16 老板截图 ③（「下面部分都遮挡了」+「预览窗口小点」「历史两行」）：
+ *   1. 预览行**按内容高度**（不再 `minmax(0,1fr)` 吃满剩余高度），`.stage` 封顶 420px
+ *      —— 老板 Q1 选 B：按图片比例自适应、最大 420px 高；
+ *   2. `.stage` 用 `justify-self: center` **贴着图片收紧**：竖图只有 ~236px 宽时，
+ *      灰色画布不再横铺满整栏（那是「窗口很大、图很小」的观感来源）；
+ *   3. 动作条紧跟预览之下，历史被 `1fr` 行推到**底部**（老板要的「下面两行历史」）。
+ *      中间省下来的高度做呼吸空隙，而不是在历史下面留一条空白带。
+ */
 .result {
   display: grid;
-  grid-template-rows: minmax(0, 1fr) auto auto;
+  grid-template-rows: auto auto minmax(0, 1fr);
   gap: 10px;
   min-height: 0;
   min-width: 0;
   padding: 12px 20px;
   overflow: hidden;
+  /*
+   * 预览高度上限（老板 Q1-B：最大 420px 高）。**单源**：舞台的 `max-height` 与
+   * 图片的宽度换算都读它（`ResultStage.tsx` 里 width = min(…, var(--stage-max-h) × 比例)）。
+   * 窗口变矮时用媒体查询下调 —— 否则 420 的预览 + 两行历史会在 600 高的窗口里打架。
+   */
+  --stage-max-h: 420px;
+}
+
+@media (max-height: 860px) {
+  .result { --stage-max-h: 360px; }
+}
+
+@media (max-height: 740px) {
+  .result { --stage-max-h: 300px; }
+}
+
+@media (max-height: 640px) {
+  .result { --stage-max-h: 240px; }
 }
 
 .stage {
   position: relative;
   min-height: 0;
+  /* 预览上限：与宽度换算共用同一个变量（见 `.result` 上的注释）。 */
+  max-height: var(--stage-max-h);
+  /* 画布贴着图片宽度收紧并居中（竖图时不横铺一整条灰带）。 */
+  justify-self: center;
+  max-width: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -968,6 +1014,8 @@
 /* 历史 */
 .history {
   flex: none;
+  /* 历史落在 `.result` 的 1fr 行里 → 贴底（老板 2026-11-16：下面两行历史）。 */
+  align-self: end;
   padding-top: 10px;
   border-top: 1px solid var(--dsw-alias-border-l1);
   min-width: 0;
@@ -1094,10 +1142,21 @@
 
 .ctxItem:disabled .ctxHint { color: var(--dsw-alias-label-tertiary); }
 
+/*
+ * 历史缩略：**两行**、横向滚动（老板 2026-11-16 Q2-A）。
+ *
+ * 实现要点：`grid-auto-flow: column` + 两行模板 —— 项目按列填（第 1、2 张占第一列），
+ * 于是视觉上是「两行」而滚动方向仍是横向，跟原来单行的手感一致，只是多了一行、一屏多看一倍。
+ * 用 `grid-auto-flow: row` 会变成竖向换行（要上下滚），那不是老板要的。
+ */
 .historyStrip {
-  display: flex;
+  display: grid;
+  grid-template-rows: repeat(2, 76px);
+  grid-auto-flow: column;
+  grid-auto-columns: 76px;
   gap: 8px;
   overflow-x: auto;
+  overflow-y: hidden;
   padding-bottom: 4px;
 }
 

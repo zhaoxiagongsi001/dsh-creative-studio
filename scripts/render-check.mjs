@@ -540,6 +540,32 @@ const slotsPartial = render(h(clientExports.Composer, {
 checkContains(slotsPartial, '加参考图（还差 1 张）', '生图：未满时按钮写还差几张')
 
 
+// ------------------------------------------------------------------ 布局回归（2026-11-16 截图 ③）
+//
+// 老板这轮报的是「生图面板下面部分被裁、没有滚动条」+「预览小点」+「历史两行」。
+// 根因是 `.body2` 只定义了列、没定义行 —— 这类纯 CSS 的退化在 markup 断言里看不到，
+// 所以这里直接读样式表，把四条**承重声明**钉住（删掉任何一条都会退回旧毛病）。
+{
+  const cssPath = path.join(root, 'src', 'client', 'panel.module.css')
+  // 先去注释：注释里出现过 }（例如 .panel{overflow:hidden} 这种举例），lockOf 会被截断。
+  const panelCss = readFileSync(cssPath, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+  /** 取某个选择器的声明块（从 `sel {` 到第一个 `}`）。 */
+  const blockOf = (selector) => {
+    const at = panelCss.indexOf(`${selector} {`)
+    if (at < 0) return ''
+    const end = panelCss.indexOf('}', at)
+    return panelCss.slice(at, end)
+  }
+  const body2 = blockOf('.body2')
+  check('.body2 显式定义行（缺它 → 左栏溢出、参数区被裁）', /grid-template-rows:\s*minmax\(0,\s*1fr\)/.test(body2), body2.slice(0, 80))
+  const strip = blockOf('.historyStrip')
+  check('历史条：两行 × 横向滚动（老板 Q2-A）', /grid-template-rows:\s*repeat\(2,\s*76px\)/.test(strip) && /grid-auto-flow:\s*column/.test(strip), strip.slice(0, 80))
+  check('预览高度上限走 CSS 变量（窗口变矮时统一收）', blockOf('.result').includes('--stage-max-h') && blockOf('.stage').includes('var(--stage-max-h)'))
+  check('短窗口下调预览上限（防预览与两行历史打架）', /@media \(max-height: 740px\)/.test(panelCss))
+  check('提示词块有高度上限（不把整栏吃掉）', /max-height:\s*\d+px/.test(blockOf('.fieldPrompt')), blockOf('.fieldPrompt'))
+  check('左栏仍可滚动兜底（极矮窗口不裁内容）', /overflow:\s*auto/.test(blockOf('.composer')))
+}
+
 // 侧栏那一行的 label 是函数：壳每次取都会调，第二次取必须还是同一个值。
 check(
   'label() 可重复调用且结果稳定',

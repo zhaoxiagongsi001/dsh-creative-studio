@@ -55,15 +55,34 @@ function ImageOrArt(props: { image: GeneratedImage; variant: 'stage' | 'thumb' }
   )
 }
 
+/**
+ * 预览图宽度 = min(舞台宽, 720px, 预览高度上限 × 宽高比)。
+ *
+ * 老板 2026-11-16 Q1-B：「预览按图片比例自适应，但最大 420px 高」——所以**先定高再算宽**：
+ * 竖图（9:16）压成约 236×420，横图（16:9）由 720px 宽度上限管住、高约 405px。
+ *
+ * 高度上限本身放在 CSS 变量 `--stage-max-h`（`.result` 上定义 + 窗口变矮时用媒体查询下调，
+ * 见 `panel.module.css`）—— 这里只负责把它换算成宽度上限，保证「宽度×比例 = 高度上限」，
+ * 窗口矮的时候图会跟着缩，而不是被 `.stage` 裁掉或和历史条打架。
+ */
+const PREVIEW_RATIO_PROP = '--art-ratio'
+
 /** 已出图的舞台内容。 */
 function ArtStage(props: { image: GeneratedImage; onOpen: () => void }): React.JSX.Element {
   const { image } = props
   // 保持图片原始宽高比，并限制在舞台内 —— 用 aspect-ratio 而不是写死高度。
   const ratio = image.aspectRatio === 'auto' ? '1 / 1' : image.aspectRatio.replace(':', ' / ')
+  const [wRatio, hRatio] = ratio.split(' / ').map((part) => Number(part.trim()))
+  const numericRatio = Number.isFinite(wRatio) && Number.isFinite(hRatio) && hRatio > 0 ? wRatio / hRatio : 1
+  const style = {
+    aspectRatio: ratio,
+    width: `min(100%, 720px, calc(var(--stage-max-h, 420px) * ${numericRatio}))`,
+    [PREVIEW_RATIO_PROP]: String(numericRatio),
+  } as React.CSSProperties
   return (
     <div
       className={css.artFrame}
-      style={{ width: 'min(100%, 720px)', aspectRatio: ratio }}
+      style={style}
       /*
        * 双击大图 = 用系统默认程序打开这张图的**本地原图**（老板 2026-10-18 需求）。
        *
