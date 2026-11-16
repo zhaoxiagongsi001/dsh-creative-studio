@@ -516,6 +516,31 @@ check('分组都有默认档位（可选组除外：锁 / NSFW / 卡片 / 自填
 const advanced = SPEC_GROUPS.filter((group) => group.advanced).map((group) => group.group).sort()
 check('高级分组 = 锁脸强度 + 锁定维度', JSON.stringify(advanced) === JSON.stringify(['lockStrength', 'locks']), JSON.stringify(advanced))
 
+/**
+ * 档位声明的维度标记（`dims`）必须与 Δ 实际算出来的一致（需求 G4：先定标记再做决定）。
+ *
+ * 只交叉校验「这个档位单独决定」的维度：换人档位管的 face / body（以及 A3 的 pose），
+ * 服装档位管的 clothing。姿态档位依赖 A2，组合太多，另有分工表断言覆盖。
+ */
+const dimMismatches = []
+for (const option of SPEC_OPTIONS) {
+  if (option.dims === undefined) continue
+  const probe = option.group === 'person'
+    ? { person: option.id, clothing: 'B1' }
+    : option.group === 'clothing'
+      ? { person: 'none', clothing: option.id }
+      : undefined
+  if (probe === undefined) continue
+  const delta = buildDelta(probe)
+  for (const [dimension, claim] of Object.entries(option.dims)) {
+    const actual = dimensionOf(delta, dimension)
+    if (actual === undefined || actual.mark !== claim.mark || actual.source !== claim.source) {
+      dimMismatches.push(`${option.group}:${option.id} → ${dimension} 声明 ${claim.mark}/${claim.source}，实际 ${actual?.mark}/${actual?.source}`)
+    }
+  }
+}
+check('档位声明的维度标记与 Δ 实际结果一致（G4）', dimMismatches.length === 0, dimMismatches.slice(0, 4).join('；'))
+
 // ============================================================ 十一、参数说明（界面文案与档位表同源）
 
 console.log('\n—— 参数说明 ——')
