@@ -630,6 +630,25 @@ check(
   check('组件里实测并写入 --studio-avail-h', panelSrc.includes("setProperty('--studio-avail-h'") && panelSrc.includes('window.innerHeight'))
 }
 
+// ------------------------------------------------------------------ 反推面板（图→词）布局回归
+//
+// 2026-11-16 老板问「反推面板是否有一样的问题」：根节点顶格视口高度（0.3.6）两种模式共用，
+// 这里再把反推面板自己的两处「会不会被切」钉住 —— 长提示词必须能滚、底部按钮必须贴底不缩。
+{
+  const reverseCss = readFileSync(path.join(root, 'src', 'client', 'reverse.module.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+  const block = (selector) => {
+    const at = reverseCss.indexOf(`${selector} {`)
+    if (at < 0) return ''
+    return reverseCss.slice(at, reverseCss.indexOf('}', at))
+  }
+  const card = block('.promptCard')
+  check('反推：长提示词在卡片内滚动（不出界）', /flex:\s*1/.test(card) && /min-height:\s*0/.test(card) && /overflow:\s*auto/.test(card), card.slice(0, 100))
+  const foot = block('.leftFoot')
+  check('反推：底部按钮贴底且不被压缩', /margin-top:\s*auto/.test(foot) && /flex:\s*none/.test(foot), foot.slice(0, 100))
+  const right = block('.right')
+  check('反推：右栏自身不滚（滚动只发生在内部卡片）', /overflow:\s*hidden/.test(right) && /min-height:\s*0/.test(right), right.slice(0, 100))
+}
+
 // 侧栏那一行的 label 是函数：壳每次取都会调，第二次取必须还是同一个值。
 
 check(
