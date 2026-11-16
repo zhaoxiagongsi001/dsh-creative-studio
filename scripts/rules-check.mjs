@@ -707,6 +707,21 @@ if (realSkill.status.ready) {
   console.log('        未装真技能（跳过真技能预算断言；缺失降级已在上面断言）')
 }
 
+// ============================================================ 版本号一致性
+
+/**
+ * 界面里显示的 `PLUGIN_VERSION` 必须与 `package.json` 一字不差。
+ *
+ * 排查「改了没用」全靠这个数字确认跑的是哪一版（客户端包只在 DSH 启动时加载）；
+ * 两处不一致就会把人带沟里，所以钉死。
+ */
+const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'))
+check(
+  '界面版本号与 package.json 一致',
+  mod.PLUGIN_VERSION === pkg.version,
+  `界面=${mod.PLUGIN_VERSION} package=${pkg.version}`,
+)
+
 // ============================================================ 汇总
 
 console.log()

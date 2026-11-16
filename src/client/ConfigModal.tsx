@@ -13,6 +13,7 @@
  */
 import { useState } from 'react'
 import { CheckIcon, ChevronIcon, GearIcon } from './icons.tsx'
+import { PLUGIN_VERSION } from '../shared/version.ts'
 import type { ModelCapabilities, ModelOption, PanelConfig, Protocol } from './types.ts'
 import css from './panel.module.css'
 
@@ -367,7 +368,11 @@ export function ConfigModal(props: ConfigModalProps): React.JSX.Element {
         </div>
 
         <div className={css.modalFoot}>
-          <span className={css.formTip}>Key 只存宿主，前端永远拿不到明文。</span>
+          {/* 版本号必须看得见：客户端包只在 DSH 启动时加载，不重启就一直跑旧版界面，
+              排查时先核对这里（见 `src/shared/version.ts` 的说明）。 */}
+          <span className={css.formTip} title="客户端包在 DSH 启动时加载；这里不是最新版本就说明需要重启 DSH">
+            插件 v{PLUGIN_VERSION} · Key 只存宿主，前端永远拿不到明文。
+          </span>
           <span className={css.spacer} />
           <button className={css.btn} type="button" onClick={props.onClose}>取消</button>
           <button className={`${css.btn} ${css.btnPrimary}`} type="button" onClick={() => { props.onSave(draft, plainKey) }}>保存</button>

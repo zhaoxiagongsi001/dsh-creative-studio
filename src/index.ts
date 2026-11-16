@@ -79,6 +79,7 @@ import { readPasteImages } from './shared/paste.ts'
 // 计费口径判定表同理：错误卡片写「本次未计费」还是「以账单为准」全靠它。
 import { billingOfCode } from './shared/billing.ts'
 import { PARAM_NOTE_GROUPS, ALL_PARAM_NOTES, activeNotes } from './shared/param-notes.ts'
+import { PLUGIN_VERSION } from './shared/version.ts'
 
 /** 插件名。Cordis 用它做日志与去重标识。 */
 export const name = 'dsh-creative-studio'
@@ -1443,3 +1444,5 @@ export {
 }
 export { readPasteImages }
 export { billingOfCode }
+
+export { PLUGIN_VERSION }
