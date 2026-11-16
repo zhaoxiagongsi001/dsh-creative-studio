@@ -13,7 +13,7 @@
  *
  * 图→图 并入词→图：两者左栏元素完全相同，只是参考图必选，单列一档只是多一次点击。
  */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import styles from './studio.module.css'
 import { ImageGenPanel } from './ImageGenPanel.tsx'
 import { ReversePane } from './ReversePane.tsx'
@@ -125,8 +125,43 @@ export function StudioPanel(): React.JSX.Element {
   }, [])
 
 
+  /**
+   * 插件根节点：自己按「视口剩余高度」定高。
+   *
+   * 2026-11-16 老板连报三次「底部被切 / 模型行不见了」，根因不在面板内部：
+   * DSH 外壳给这个槽位的容器是**内容高度**，插件根节点的 `height: 100%` 于是退化成 auto ——
+   * 内容一高，整块面板比窗口还高，超出部分被窗口边缘切掉，里面的 flex / overflow 全部失效
+   * （所以模型行、两行历史、参数区一次次「消失」）。
+   *
+   * 这里量一次「窗口可视高 - 根节点顶部偏移」写进 `--studio-avail-h`，让根节点顶格这个高度 ——
+   * 不管外壳给什么容器、任务栏占不占地方，插件自己保证不高于可视区。
+   */
+  const rootRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    const apply = (): void => {
+      const element = rootRef.current
+      if (element === null) return
+      const available = window.innerHeight - element.getBoundingClientRect().top
+      // 下限 320px：窗口压到极矮时也别把面板压成一条缝。
+      element.style.setProperty('--studio-avail-h', `${Math.max(320, Math.floor(available))}px`)
+    }
+    apply()
+    window.addEventListener('resize', apply)
+    // 外壳顶栏/侧栏变化（切模式、折叠侧栏）也会改变根节点顶部位置，跟着重算。
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(apply)
+    if (observer !== undefined) {
+      observer.observe(document.body)
+      const parent = rootRef.current?.parentElement
+      if (parent !== null && parent !== undefined) observer.observe(parent)
+    }
+    return () => {
+      window.removeEventListener('resize', apply)
+      observer?.disconnect()
+    }
+  }, [])
+
   return (
-    <div className={styles.root}>
+    <div className={styles.root} ref={rootRef} data-studio-root>
       {host.kind === 'error' && (
         <div className={styles.hostWarn}>
           宿主路由不可用（{HEALTH_PATH}）：{host.message} —— 面板功能会大部分失效，请查看 DSH 日志。

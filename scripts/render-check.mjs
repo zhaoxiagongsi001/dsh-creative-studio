@@ -617,6 +617,19 @@ check(
   `条目 DOM 数=${(historyMarkup.match(/histItem/g) ?? []).length}`,
 )
 
+// 插件根节点必须顶格「视口剩余高度」（2026-11-16 老板连报三次底部被切的根因）：
+// 外壳容器是内容高度时，`height: 100%` 退化成 auto → 面板比窗口高 → 底部被窗口边缘切掉，
+// 里面的 flex / overflow 全部失效。这条断言钉住两件事：样式读变量、组件里确实写这个变量。
+{
+  const studioCss = readFileSync(path.join(root, 'src', 'client', 'studio.module.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+  const rootAt = studioCss.indexOf('.root {')
+  const rootBlock = rootAt < 0 ? '' : studioCss.slice(rootAt, studioCss.indexOf('}', rootAt))
+  check('插件根节点顶格视口剩余高度（不高于可视区）', /height:\s*var\(--studio-avail-h/.test(rootBlock), rootBlock.slice(0, 90))
+  check('根节点挂 data-studio-root（实测定位用）', panel.includes('data-studio-root'))
+  const panelSrc = readFileSync(path.join(root, 'src', 'client', 'StudioPanel.tsx'), 'utf8')
+  check('组件里实测并写入 --studio-avail-h', panelSrc.includes("setProperty('--studio-avail-h'") && panelSrc.includes('window.innerHeight'))
+}
+
 // 侧栏那一行的 label 是函数：壳每次取都会调，第二次取必须还是同一个值。
 
 check(

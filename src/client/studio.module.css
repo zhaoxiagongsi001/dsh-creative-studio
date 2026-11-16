@@ -3,7 +3,10 @@
 .root {
   display: flex;
   flex-direction: column;
-  height: 100%;
+  /* 顶格「视口剩余高度」（由 StudioPanel 实测写入，见那里的注释）：
+     外壳容器是内容高度时，height: 100% 会让面板比窗口还高、底部被切。 */
+  height: var(--studio-avail-h, 100%);
+  max-height: var(--studio-avail-h, 100%);
   min-height: 0;
   min-width: 0;
   background: var(--dsw-alias-bg-base);
