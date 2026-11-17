@@ -43,12 +43,22 @@ function ImageOrArt(props: { image: GeneratedImage; variant: 'stage' | 'thumb' }
   const { image, variant } = props
   const [failed, setFailed] = useState(false)
   if (image.imageUrl === undefined || failed) return <Art artKey={image.art} />
+  /*
+   * 缩略图走 `?thumb=1`：宿主回 160px 小图（约 8 KB），原图平均 1.9 MB（2026-11-17 实测
+   * 146 张共 283 MB）——这是「生图页图片加载慢」的根因。宿主没生成好缩略图时会**回原图**，
+   * 所以这里不会因为 `?thumb=1` 而看不到图。
+   *
+   * `alt` 只放短描述：原来塞的是整段提示词（最长 4000 字），146 张图的 DOM 文本白胖一圈。
+   */
+  const isThumb = variant === 'thumb'
+  const src = isThumb ? `${image.imageUrl}?thumb=1` : image.imageUrl
   return (
     <img
       className={variant === 'stage' ? css.realImage : css.realThumb}
-      src={image.imageUrl}
-      alt={image.prompt}
-      loading="lazy"
+      src={src}
+      alt={isThumb ? `历史图 ${image.id}` : image.prompt.slice(0, 120)}
+      loading={isThumb ? 'lazy' : 'eager'}
+      decoding="async"
       draggable={false}
       onError={() => { setFailed(true) }}
     />

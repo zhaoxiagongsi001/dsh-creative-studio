@@ -1216,6 +1216,9 @@
 
 .histItem {
   position: relative;
+  /* 146 张缩略图的渲染开销：让浏览器跳过视口外条目的布局与绘制（滚动时再算）。 */
+  content-visibility: auto;
+  contain-intrinsic-size: 76px 76px;
   flex: none;
   width: 76px;
   height: 76px;

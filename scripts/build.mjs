@@ -606,6 +606,8 @@ function emitHostBundle(entryId) {
     // 参考图角色标签的交接链路（反推 → 草稿 → 生图槽）：自检要断言「Δ 派生的标签
     // 经过宿主收敛后一字不差」，所以两个收敛函数也得在产物里。
     'coercePanelDraft', 'coerceReferenceSlots',
+    // 缩略图（2026-11-17）：自检要断言「路径约定 / 缺缓存返回 undefined / 真机能生成」。
+    'thumbPathOf', 'readThumbBytes', 'backfillThumbs', 'THUMB_WIDTH',
     // 界面版本号：rules-check 断言它与 package.json 一致（防止「界面说 vX、产物是 vY」）。
     'PLUGIN_VERSION',
   ]

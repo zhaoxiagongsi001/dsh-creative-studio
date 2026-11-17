@@ -13,4 +13,4 @@
  * 有一条断言直接比这两处，改版本时漏改这里会当场红（免得再出现「界面说 0.3.5、
  * 实际产物是 0.3.3」这种自欺）。
  */
-export const PLUGIN_VERSION = '0.3.10'
+export const PLUGIN_VERSION = '0.3.11'

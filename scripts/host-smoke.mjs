@@ -395,6 +395,22 @@ if (typeof firstId === 'string' && firstId !== '') {
   const image = await hit('GET', `/dsh-creative/image/${firstId}`)
   check('GET /image/<id> 200', image.status === 200, String(image.status))
   check('/image/<id> 回了非空字节', image.text.length > 1000, `${image.text.length} chars`)
+  /*
+   * 缩略图：`?thumb=1` 必须也是 200 —— 有缓存回 160px 小图，没缓存回原图 + 排队生成。
+   * 这里只能断言「可用」（生成是异步的，测试跑的时候可能还没好）。
+   */
+  const thumb = await hit('GET', `/dsh-creative/image/${firstId}?thumb=1`)
+  check('GET /image/<id>?thumb=1 200', thumb.status === 200, String(thumb.status))
+  check('/image/<id>?thumb=1 有字节', thumb.text.length > 200, `${thumb.text.length} chars`)
+  /*
+   * 缩略图模块的静态契约（2026-11-17）：路径约定 + 没缓存时安全返回 undefined。
+   * 真机实测收益：整库 146 张 283 MB → 缩略图合计约 1 MB（约 280 倍），
+   * 平均单张 1.9 MB → 7 KB。这里不依赖 ffmpeg 是否安装，只钉住约定。
+   */
+  check('缩略图路径在 thumbs/ 下且为 .jpg', /[\\/]thumbs[\\/].*\.jpg$/u.test(mod.thumbPathOf('smoke-id')), mod.thumbPathOf('smoke-id'))
+  check('缩略图宽度 160（覆盖 76px 的 2x）', mod.THUMB_WIDTH === 160, String(mod.THUMB_WIDTH))
+  const missingThumb = await mod.readThumbBytes(`no-such-${Date.now()}`)
+  check('没缓存时返回 undefined（回退原图，不抛错）', missingThumb === undefined, typeof missingThumb)
 } else {
   check('历史里至少有一张图（用于测 /image）', false, 'history 为空')
 }

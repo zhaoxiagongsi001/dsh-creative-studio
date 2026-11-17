@@ -40,6 +40,7 @@ import { copyImageTo, findImage, patchIndexEntry, readImageBytes, readImageIndex
 import { parseGeneration, getImageModels, getModelCapabilities, postGeneration, FIELD_SPECS, STREAM_FIELD, type GenerateInput, type SupportedParameters } from './openrouter.ts'
 import { clearLogBuffer, flushLogs, hostLog, logCount, logDir, logFilePath, logsAsText, recentLogs } from './log-store.ts'
 import { explorerTarget, openWithDefaultApp } from './open-file.ts'
+import { backfillThumbs, queueThumb, readThumbBytes } from './thumbs.ts'
 import { parseProviderResponse, planGeneration } from './providers.ts'
 import { FORGE_PRESET_NAME, collectConfigSources, collectPatchSources, defaultPatchPaths, findForgePreset, outlineOf } from './forge.ts'
 import { handleCards, handleReverse, handleActiveModel, routeOf, activeModelOf, decodeDataUrl } from './reverse/generate.ts'
@@ -438,6 +439,13 @@ async function handleImage(req: IncomingMessage, res: ServerResponse): Promise<v
 
   const path = pathnameOf(req)
   // 前缀不带尾斜杠，所以先剥掉分隔用的 `/` 才是 id。
+  const thumbRequested = (() => {
+    try {
+      return new URL(req.url ?? '/', 'http://dsh.invalid').searchParams.get('thumb') === '1'
+    } catch {
+      return false
+    }
+  })()
   const id = decodeURIComponent(path.slice(API.image.length).replace(/^\/+/u, ''))
   if (id === '') {
     writeJson(res, 400, failure('bad-id', '缺少图片 id'))
@@ -449,6 +457,26 @@ async function handleImage(req: IncomingMessage, res: ServerResponse): Promise<v
     writeJson(res, 404, failure('not-found', `索引里没有这张图：${id}`))
     return
   }
+  /*
+   * 缩略图：`?thumb=1` 时优先回 160px 小图（约 8 KB，而原图 1–6 MB）。
+   *
+   * 顺序是关键 —— **有缓存才回缩略图，没有就回原图并把生成排进队列**：
+   * 用户任何情况下都能立刻看到图；缩略图的作用是「下一次更快」，不是「第一次才能看」。
+   */
+  if (thumbRequested) {
+    const thumb = await readThumbBytes(entry.id)
+    if (thumb !== undefined) {
+      res.writeHead(200, {
+        'content-type': 'image/jpeg',
+        'content-length': String(thumb.length),
+        'cache-control': 'private, max-age=31536000, immutable',
+        'referrer-policy': 'no-referrer',
+      })
+      res.end(req.method === 'HEAD' ? undefined : thumb)
+      return
+    }
+    queueThumb(entry.id, entry.savedPath)
+  }
   const bytes = await readImageBytes(entry)
   if (bytes === undefined) {
     writeJson(res, 404, failure('file-missing', `索引里有记录但文件不在了：${entry.savedPath}`))
@@ -458,8 +486,14 @@ async function handleImage(req: IncomingMessage, res: ServerResponse): Promise<v
   res.writeHead(200, {
     'content-type': entry.mediaType,
     'content-length': String(bytes.length),
-    // 文件名带时间戳、内容不会变，可以长期缓存。
-    'cache-control': 'private, max-age=31536000, immutable',
+    /*
+     * 缓存策略分两种，这个区分很关键：
+     *  - 普通原图请求：内容永不变 → 长期 immutable 缓存；
+     *  - `?thumb=1` 但缩略图还没生成、本次回的原图：**绝不能 immutable** ——
+     *    否则浏览器会把 2 MB 原图永久缓存成「缩略图」，之后再也不来要小图。
+     *    这里用 `no-store`，下次请求自然会拿到刚生成好的 160px 版本。
+     */
+    'cache-control': thumbRequested ? 'no-store' : 'private, max-age=31536000, immutable',
     'referrer-policy': 'no-referrer',
   })
   res.end(req.method === 'HEAD' ? undefined : bytes)
@@ -1341,6 +1375,24 @@ export function apply(ctx: HostContextLike): void {
 
           hostLog('info', `已挂载 ${disposers.length} 条路由，数据目录 ${imagegenHome()}，日志目录 ${logDir()}`)
 
+          /*
+           * 后台补齐历史图的缩略图（升级前生成的图没有缩略图）。
+           *
+           * 不 await、不阻塞挂载：一次只跑一个 ffmpeg，200 张大约几分钟跑完，
+           * 期间面板照常可用（缺缩略图时回原图）。跑完写一条日志，便于确认进度。
+           */
+          void (async () => {
+            try {
+              const index = await readImageIndex()
+              const queuedCount = await backfillThumbs(index)
+              if (queuedCount > 0) {
+                hostLog('info', `缩略图补齐已排入队列：${queuedCount} 张（后台逐张生成，不影响使用）`)
+              }
+            } catch (error) {
+              hostLog('warn', '缩略图补齐失败：', error)
+            }
+          })()
+
           // 卸载时反序释放（后挂的先撤），与登记顺序对称。
           return () => {
             for (const dispose of disposers.reverse()) {
@@ -1444,5 +1496,7 @@ export {
 }
 export { readPasteImages }
 export { billingOfCode }
+
+export { thumbPathOf, readThumbBytes, backfillThumbs, THUMB_WIDTH } from './thumbs.ts'
 
 export { PLUGIN_VERSION }
