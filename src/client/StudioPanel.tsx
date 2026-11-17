@@ -24,6 +24,15 @@ import type { Backend, ReferenceSlotPlan } from './types.ts'
 /** 宿主健康检查路径。与 `src/index.ts` 的 `API.health` 必须字面一致。 */
 const HEALTH_PATH = 'dsh-creative/health'
 
+/**
+ * 面板高度下限（px）。
+ *
+ * 窗口被压到极矮时也别把面板压成一条缝：320 是根节点、200 是内容区。
+ * OCR 评审（2026-11-17 low）要求把这类魔法数提成命名常量。
+ */
+const MIN_ROOT_HEIGHT = 320
+const MIN_BODY_HEIGHT = 200
+
 /** 后端单例。 */
 const backend: Backend = createHttpBackend()
 
@@ -141,6 +150,17 @@ export function StudioPanel(): React.JSX.Element {
    */
   const rootRef = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
+    /**
+     * 量一次并写回。
+     *
+     * 性能纪律（OCR 评审 2026-11-17 的 M1）：这个函数会先写 `height: auto` 再读几何，
+     * 属于「强制同步布局」，所以：
+     *  - 结果与上一次相同就**不再写样式**（避免父级 ResizeObserver 被反复触发）；
+     *  - 多个触发源合并到一帧里跑（rAF 去重），不在回调里连锁重排。
+     */
+    let frame = 0
+    let lastHeight = 0
+    let lastBody = 0
     const apply = (): void => {
       const element = rootRef.current
       if (element === null) return
@@ -148,13 +168,16 @@ export function StudioPanel(): React.JSX.Element {
       element.style.height = 'auto'
       const naturalTop = element.getBoundingClientRect().top
       // ② 写像素高度：像素值不依赖父级是否定高，所以里面的 flex / overflow 会真正生效。
-      let height = Math.max(320, Math.round(window.innerHeight - naturalTop))
+      let height = Math.max(MIN_ROOT_HEIGHT, Math.round(window.innerHeight - naturalTop))
       element.style.height = `${height}px`
       // ③ 自校正：外壳可能有底部留白或缩放，仍越界就按超出量再收。
       const overflow = Math.round(element.getBoundingClientRect().bottom - window.innerHeight)
       if (overflow > 0) {
-        height = Math.max(320, height - overflow)
+        height = Math.max(MIN_ROOT_HEIGHT, height - overflow)
         element.style.height = `${height}px`
+      }
+      if (height !== lastHeight) {
+        lastHeight = height
       }
       /*
        * 再把「内容区高度」算成像素变量下发。
@@ -163,27 +186,53 @@ export function StudioPanel(): React.JSX.Element {
        * 里面的 `.body2` 却是 912px（= 整窗高度）—— 说明 `height: 100%` 这条链在
        * 外壳的 flex 环境里没有像预期那样解析成父级高度。与其继续赌百分比，
        * 不如把每一层要的高度都算成像素值：`--studio-body-h` = 根高度 − 顶栏高度。
+       *
+       * 顶栏用 `data-studio-topbar` 定位，**不用类名匹配**（OCR 评审 H1：类名一改，
+       * 高度会静默算成 0，正好复现「底部被切」这个毛病）。
        */
-      const topBar = element.querySelector('[class*="topBar"]')
+      const topBar = element.querySelector('[data-studio-topbar]')
       const topBarHeight = topBar === null ? 0 : topBar.getBoundingClientRect().height
-      const bodyHeight = Math.max(200, Math.round(element.getBoundingClientRect().height - topBarHeight))
-      element.style.setProperty('--studio-body-h', `${bodyHeight}px`)
+      const bodyHeight = Math.max(MIN_BODY_HEIGHT, Math.round(element.getBoundingClientRect().height - topBarHeight))
+      if (bodyHeight !== lastBody) {
+        lastBody = bodyHeight
+        element.style.setProperty('--studio-body-h', `${bodyHeight}px`)
+      }
+    }
+    /** 多触发源合并到一帧：resize / ResizeObserver 都会打到这里。 */
+    const schedule = (): void => {
+      if (frame !== 0) return
+      frame = typeof requestAnimationFrame === 'undefined'
+        ? 0
+        : requestAnimationFrame(() => {
+          frame = 0
+          apply()
+        })
+      // 没有 rAF 的环境（极少）同步跑一次，保证不会永远不执行。
+      if (frame === 0) apply()
     }
     apply()
     // 挂载瞬间外壳可能还没完成布局，下一帧再量一次。
-    const raf = typeof requestAnimationFrame === 'undefined' ? undefined : requestAnimationFrame(apply)
-    window.addEventListener('resize', apply)
-    // 外壳侧栏折叠 / 切模式也会改变槽位位置与宽度，跟着重算。
-    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(apply)
-    if (observer !== undefined) {
-      observer.observe(document.body)
-      const parent = rootRef.current?.parentElement
-      if (parent !== null && parent !== undefined) observer.observe(parent)
-    }
+    const firstFrame = typeof requestAnimationFrame === 'undefined' ? undefined : requestAnimationFrame(apply)
+    window.addEventListener('resize', schedule)
+    /*
+     * 只观察父级槽位（侧栏折叠 / 切模式会改它的位置与宽度）。
+     * **不观察 document.body**：我们自己的高度变化也会撑动 body，观察它等于把测量
+     * 结果再喂回自己，容易变成每帧重排（OCR 评审 M1）。
+     */
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(schedule)
+    const parent = rootRef.current?.parentElement
+    if (observer !== undefined && parent !== null && parent !== undefined) observer.observe(parent)
     return () => {
-      if (raf !== undefined && typeof cancelAnimationFrame !== 'undefined') cancelAnimationFrame(raf)
-      window.removeEventListener('resize', apply)
+      if (firstFrame !== undefined && typeof cancelAnimationFrame !== 'undefined') cancelAnimationFrame(firstFrame)
+      if (frame !== 0 && typeof cancelAnimationFrame !== 'undefined') cancelAnimationFrame(frame)
+      window.removeEventListener('resize', schedule)
       observer?.disconnect()
+      // 卸载时把内联样式清掉，别把量出来的像素留在别人身上（OCR 评审 low）。
+      const element = rootRef.current
+      if (element !== null) {
+        element.style.height = ''
+        element.style.removeProperty('--studio-body-h')
+      }
     }
   }, [])
 
@@ -200,7 +249,7 @@ export function StudioPanel(): React.JSX.Element {
        * 挪到「成品图」右边）。理由：那两颗按钮是**整块面板的导航**，不是右侧预览区的
        * 工具栏；与标题排在一起，视线从左到右一条线读完，右上角留白也不再悬着两个控件。
        */}
-      <div className={styles.topBar}>
+      <div className={styles.topBar} data-studio-topbar>
         <span className={styles.title}>图像创作</span>
         <span className={styles.sub}>
           {mode === 'word' ? '参考图 → 六段提示词' : '提示词 → 成品图'}

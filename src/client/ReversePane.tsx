@@ -604,6 +604,14 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
 
   const [notesOpen, setNotesOpen] = useState(true)
   const [atlasOpen, setAtlasOpen] = useState(false)
+  /**
+   * 右栏滚动容器（「全部档位说明」弹层是绝对定位盖在它上面的）。
+   *
+   * 2026-11-17 OCR 评审 M6：右栏改成可滚动后，如果用户先滚到下面再开弹层，
+   * 绝对定位的弹层会跟着滚走、顶部被裁。所以开弹层时把右栏滚回顶部，
+   * 配合 CSS `.right[data-atlas-open] { overflow: hidden }` 保证弹层始终对齐可视区。
+   */
+  const rightRef = useRef<HTMLDivElement | null>(null)
   /** 最近改动过的参数组（「参数影响」条把它排到第一行）。 */
   const [lastTouched, setLastTouched] = useState<ParamNoteGroupId | undefined>(undefined)
   /**
@@ -811,7 +819,7 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
       </div>
 
       {/* ------------------------------ 右：产物 ------------------------------ */}
-      <div className={styles.right}>
+      <div className={styles.right} ref={rightRef} {...atlasOpen ? { 'data-atlas-open': '' } : {}}>
         {/* 参数带：4 行横排 */}
         <div className={styles.band}>
           <div className={styles.bandTop}>
@@ -1144,7 +1152,17 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
               <span className={styles.noteCount}>共 {notes.length} 项</span>
             )}
             <span style={{ marginLeft: 'auto' }} />
-            <button type="button" className={styles.mini} onClick={() => setAtlasOpen(true)}>全部档位说明</button>
+            <button
+                type="button"
+                className={styles.mini}
+                onClick={() => {
+                  // 开弹层前把右栏滚回顶部，否则绝对定位的弹层会对不齐（见 rightRef 注释）。
+                  if (rightRef.current !== null) rightRef.current.scrollTop = 0
+                  setAtlasOpen(true)
+                }}
+              >
+                全部档位说明
+              </button>
             <button
               type="button"
               className={styles.mini}

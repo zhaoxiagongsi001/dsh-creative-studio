@@ -637,9 +637,15 @@ check(
   const panelSrc = readFileSync(path.join(root, 'src', 'client', 'StudioPanel.tsx'), 'utf8')
   // 2026-11-16 最终方案：留在正常流（不动侧栏/标题栏），用实测像素高度 + 自校正把面板钉在可视区内，
   // 并把内容区高度以像素变量下发（百分比在外壳的 flex 环境里不可靠）。这三条守住链路。
-  check('组件实测流内位置并写成像素高度', panelSrc.includes("element.style.height = 'auto'") && panelSrc.includes('window.innerHeight'))
-  check('组件下发内容区像素高度变量', panelSrc.includes("setProperty('--studio-body-h'"))
-  check('组件不再使用固定定位（会盖住外壳侧栏与标题栏）', !panelSrc.includes("style.position = 'fixed'"))
+  check('组件实测流内位置并写成像素高度', /style\.height\s*=\s*['"]auto['"]/.test(panelSrc) && /window\.innerHeight/.test(panelSrc))
+  check('组件下发内容区像素高度变量', /setProperty\(\s*['"]--studio-body-h['"]/.test(panelSrc))
+  check('组件不再使用固定定位（会盖住外壳侧栏与标题栏）', !/style\.position\s*=\s*['"]fixed['"]/.test(panelSrc))
+  // H1：顶栏定位不许依赖 CSS Module 类名文本（类名一改，高度静默算成 0，正好复现「底部被切」）。
+  check('顶栏用 data 属性定位（不靠类名匹配）', /querySelector\(\s*['"]\[data-studio-topbar\]['"]\s*\)/.test(panelSrc))
+  check('顶栏元素真的带 data-studio-topbar', panel.includes('data-studio-topbar'))
+  // M1：多触发源合并到一帧 + 不观察 document.body（观察它等于把测量结果喂回自己）。
+  check('布局测量用 rAF 合并（不在回调里连锁重排）', /requestAnimationFrame/.test(panelSrc) && /schedule/.test(panelSrc))
+  check('不观察 document.body（避免自反馈重排）', !/observe\(\s*document\.body\s*\)/.test(panelSrc))
 }
 
 // ------------------------------------------------------------------ 反推面板（图→词）布局回归
@@ -661,6 +667,11 @@ check(
   check('反推：窗口压矮时右栏可滚（不裁切内容）', /overflow-y:\s*auto/.test(right) && /min-height:\s*0/.test(right), right.slice(0, 100))
   const leftCol = block('.left')
   check('反推：窗口压矮时左栏可滚（不裁掉底部按钮）', /overflow-y:\s*auto/.test(leftCol), leftCol.slice(0, 100))
+  // M2/M3：外壳样式表里不许残留「误加给标题的截断」与「诊断小字的死代码」。
+  const studioCssLocal = readFileSync(path.join(root, 'src', 'client', 'studio.module.css'), 'utf8')
+  check('标题与模式按钮没有被误加截断样式（M2）', !/max-width:\s*46vw/.test(studioCssLocal))
+  check('诊断小字样式已清理（M3）', !/\.buildChip/.test(studioCssLocal))
+  check('弹层打开时锁右栏滚动（M6）', /\.right\[data-atlas-open\]/.test(reverseCss))
   const promptCardBlock = block('.promptCard')
   check('反推：提示词卡有最小高度（矮窗口里不塌成一条）', /min-height:\s*\d+px/.test(promptCardBlock), promptCardBlock.slice(0, 100))
 }

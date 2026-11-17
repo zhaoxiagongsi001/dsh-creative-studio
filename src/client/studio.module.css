@@ -3,8 +3,9 @@
 .root {
   display: flex;
   flex-direction: column;
-  /* 兜底：首帧（脚本还没量出槽位位置前）先按 100% 铺；
-     StudioPanel 挂载后会改成固定定位并写入精确的 left/top/width/height（见那里的注释）。 */
+  /* 兜底：首帧（StudioPanel 还没量出可用高度前）先按 100% 铺。
+     挂载后 StudioPanel 会写入像素高度 —— 是流内高度，不再用固定定位
+     （那版会把面板钉到 (0,0)、盖住侧栏与标题栏，已回退）。 */
   height: 100%;
   max-height: 100%;
   min-height: 0;
@@ -48,9 +49,6 @@
   font-weight: 600;
   line-height: 24px;
   white-space: nowrap;
-  max-width: 46vw;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .sub {
@@ -87,9 +85,6 @@
   line-height: 1;
   cursor: pointer;
   white-space: nowrap;
-  max-width: 46vw;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .modeBtn:hover { color: var(--dsw-alias-label-secondary); }
@@ -142,22 +137,7 @@
   flex: 1;
   min-height: 0;
   /* 像素高度由 StudioPanel 实测下发（见那里的注释）：百分比在这种外壳里解析不可靠。 */
-  height: var(--studio-body-h, auto);
+  height: var(--studio-body-h, 100%);
   display: flex;
   min-width: 0;
-}
-/* 临时诊断小字（布局问题修好后删除）：插件版本 · 实测可用高度。 */
-.buildChip {
-  flex: none;
-  font-size: 10.5px;
-  line-height: 16px;
-  padding: 0 6px;
-  border-radius: 999px;
-  border: 1px solid var(--dsw-alias-border-l3);
-  color: var(--dsw-alias-label-tertiary);
-  background: var(--dsw-alias-bg-l2);
-  white-space: nowrap;
-  max-width: 46vw;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
