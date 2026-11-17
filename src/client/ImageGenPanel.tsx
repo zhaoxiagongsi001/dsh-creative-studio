@@ -446,6 +446,8 @@ export function ImageGenPanel(): React.JSX.Element {
   const [previewId, setPreviewId] = useState<string | undefined>(
     () => stageImageIdFor(panelStore.lastImageId, panelStore.history),
   )
+  /** 点开历史图后取回的完整字段（提示词 / 参数 / 落盘路径），按 id 覆盖精简列表项。 */
+  const [detailOverrides, setDetailOverrides] = useState<Record<string, GeneratedImage>>({})
   const [config, setConfig] = useState<PanelConfig | undefined>(panelStore.config)
   const [models, setModels] = useState<ModelOption[]>(panelStore.models)
   /**
@@ -860,10 +862,16 @@ export function ImageGenPanel(): React.JSX.Element {
     return visibleParameters.filter((field) => keys.has(field.name)).map((field) => field.label)
   }, [config?.extraJson, parameters, visibleParameters])
 
-  const preview = useMemo(
-    () => history.find((item) => item.id === previewId),
-    [history, previewId],
-  )
+  const preview = useMemo(() => {
+    const item = history.find((entry) => entry.id === previewId)
+    if (item === undefined) return undefined
+    /*
+     * 列表是精简形状（没有提示词 / 参数 / 落盘路径），点开某张后会按需取完整字段。
+     * 取回来的详情放这里覆盖，而不是往 history 里塞 —— history 是列表数据，
+     * 每次 refreshHistory 都会被服务端覆盖，塞进去也没意义。
+     */
+    return detailOverrides[item.id] ?? item
+  }, [history, previewId, detailOverrides])
 
   /**
    * 舞台恢复：把「最后一次成功生成的那张」重新推上舞台。
@@ -1009,28 +1017,57 @@ export function ImageGenPanel(): React.JSX.Element {
     // 报错态让位给「看这张图」；**生成中不动**（那会儿进度和「取消」比看图重要）。
     // 运行态在模块作用域的执行体里，所以走 dismissGenerateError()，不能直接 setState。
     dismissGenerateError()
-    if (prompt.trim() !== '' && prompt !== image.prompt) setUndoPrompt(prompt)
-    setPrompt(image.prompt)
+    /*
+     * 历史列表是**精简形状**（2026-11-17 为提速：只留 id / 缩略图 / 尺寸 / 花费），
+     * 提示词与参数不在列表里。所以：
+     *  - 预览立即切过去（有 imageUrl 就能显示，不用等）；
+     *  - 回填用的完整字段按需向宿主取（`/image-detail/<id>`），取到再填。
+     * 取不到就只切预览并如实提示，不假装「已载入」。
+     */
+    const applyDetail = (detail: GeneratedImage): void => {
+      setDetailOverrides((current) => ({ ...current, [detail.id]: detail }))
+      if (prompt.trim() !== '' && prompt !== detail.prompt) setUndoPrompt(prompt)
+      setPrompt(detail.prompt)
 
-    if (image.params === undefined) {
-      notify('已载入该图的提示词（这张生成于升级前，没有参数记录）')
+      if (detail.params === undefined) {
+        notify('已载入该图的提示词（这张生成于升级前，没有参数记录）')
+        return
+      }
+
+      const result = paramsFromHistory(detail.params, { params, extra, parameters })
+      setParams(result.params)
+      setExtra(result.extra)
+      // 与铺草稿同理：参数表这会儿可能早就到位了，补跑一次收敛（幂等）。
+      setSnapEpoch((epoch) => epoch + 1)
+
+      if (result.skipped.length > 0) {
+        notify(
+          `已载入该图的提示词与参数；${result.skipped.length} 项与当前模型不符、没有写入：${[...new Set(result.skipped)].join('、')}`,
+          'err',
+        )
+        return
+      }
+      notify(result.applied.length > 0 ? `已载入该图的提示词与参数（${result.applied.length} 项）` : '已载入该图的提示词与参数')
+    }
+
+    // 已经是完整形状（本次会话刚生成的那张）就不必再跑一趟。
+    if (image.prompt !== '') {
+      applyDetail(image)
       return
     }
 
-    const result = paramsFromHistory(image.params, { params, extra, parameters })
-    setParams(result.params)
-    setExtra(result.extra)
-    // 与铺草稿同理：参数表这会儿可能早就到位了，补跑一次收敛（幂等）。
-    setSnapEpoch((epoch) => epoch + 1)
-
-    if (result.skipped.length > 0) {
-      notify(
-        `已载入该图的提示词与参数；${result.skipped.length} 项与当前模型不符、没有写入：${[...new Set(result.skipped)].join('、')}`,
-        'err',
-      )
-      return
-    }
-    notify(result.applied.length > 0 ? `已载入该图的提示词与参数（${result.applied.length} 项）` : '已载入该图的提示词与参数')
+    void (async () => {
+      try {
+        const detail = await backend.imageDetail(image.id)
+        if (detail === undefined) {
+          notify('已切到这张图，但取它的提示词失败（记录可能已被清空）', 'err')
+          return
+        }
+        applyDetail(detail)
+      } catch (error) {
+        notify(`已切到这张图，但取它的提示词失败：${error instanceof Error ? error.message : String(error)}`, 'err')
+      }
+    })()
   }, [prompt, params, extra, parameters, notify])
 
   // ------------------------------------------------- 保存 / 另存为 / 复制

@@ -315,7 +315,34 @@ export async function readImageBytes(entry: StoredImage): Promise<Buffer | undef
 }
 
 /**
- * 索引条目 → 下发给前端的形状。
+/**
+ * 索引条目 → **历史列表用的精简形状**（2026-11-17）。
+ *
+ * `/history` 原来把每张图的整段提示词（最长 4000 字）、参考图参数、落盘路径全带上：
+ * 146 张 ≈ 500 KB JSON，而列表只需要 id / 缩略图地址 / 尺寸 / 花费 / 时间。
+ * 点开某张时用 `/image-detail/<id>` 取完整字段（含提示词与参数，供回填）。
+ *
+ * @param entry - 索引条目。
+ * @returns 列表用的精简对象。
+ */
+export function toClientImageSummary(entry: StoredImage): Record<string, unknown> {
+  return {
+    id: entry.id,
+    imageUrl: `dsh-creative/image/${entry.id}`,
+    size: entry.size,
+    ...entry.cost === undefined ? {} : { cost: entry.cost },
+    seconds: entry.seconds,
+    aspectRatio: entry.aspectRatio,
+    resolution: entry.resolution,
+    createdAt: entry.createdAt,
+    model: entry.model,
+    bytes: entry.bytes,
+    ...entry.batchCount === undefined ? {} : { count: entry.batchCount },
+  }
+}
+
+/**
+ * 索引条目 → 下发给前端的**完整**形状（单张图详情 / 生成结果用）。
  *
  * `imageUrl` 是**相对路径**（不带前导斜杠）：客户端用 `apiPath()` 锚在
  * `document.baseURI` 上解析，反代挂在前缀下也能取到图。

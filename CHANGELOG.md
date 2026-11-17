@@ -1,5 +1,34 @@
 # 变更记录
 
+## 0.3.12（2026-11-17，/history 瘦身：列表只回摘要，点开再取详情）
+
+> 老板：「做」（继续 0.3.11 之后的第二步优化）。
+
+### 改法
+- `/history` 不再带每张图的整段提示词（最长 4000 字）、参考图参数、落盘路径，改用新的
+  `toClientImageSummary()` 只回：`id / imageUrl / size / cost / seconds / aspectRatio / resolution /
+  createdAt / model / bytes / count`。
+- 新增 `GET /dsh-creative/image-detail/<id>`：单张图的**完整**字段（提示词、参数、savedPath、
+  autoSavedPath、sentFields、referenceCount），点开历史某张时才请求。
+- 客户端：`applyHistoryImage` 先切预览（有 imageUrl 就能显示，不等详情），再按需取详情回填
+  提示词与参数；取回的详情存进 `detailOverrides` 并按 id 覆盖列表项 ——
+  结果行的「已自动保存到 …」、模型与参数都靠它，不会退化成「未保存」。
+  详情取不到时如实提示，不假装已载入。
+- 本次会话刚生成的那张本来就是完整对象，直接走原路径，不多发一次请求。
+
+### 实测（真机 146 张）
+| 指标 | 改前 | 改后 |
+|---|---|---|
+| `/history` 响应 | 247 KB | **36.7 KB**（6.7×） |
+| 点开一张的额外请求 | — | 1 次，约 2–4 KB |
+| 首屏请求数 | 1 | 1（详情是点击才发） |
+
+### 自检
+- `host-smoke` 新增 4 条：`/history` 不含提示词、仍带缩略图地址、`/image-detail/<id>` 200、
+  详情含提示词与落盘路径。
+- 预览页端到端验证（模拟精简列表）：点历史第 3 张 → 只发 1 次 `image-detail/`，
+  提示词框填入 664 字、结果行显示「已自动保存到 …」。截图 `preview/ACCEPT-0.3.12-history-detail.png`。
+- `npm run check` 9 条全绿。
 ## 0.3.11（2026-11-17，生图页图片加载提速：缩略图）
 
 > 老板：「看下能否优化生图页图片加载速度」。

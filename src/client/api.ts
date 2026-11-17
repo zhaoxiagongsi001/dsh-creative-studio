@@ -54,6 +54,7 @@ const ROUTES = {
   models: 'dsh-creative/models',
   capabilities: 'dsh-creative/capabilities',
   history: 'dsh-creative/history',
+  imageDetail: 'dsh-creative/image-detail',
   generate: 'dsh-creative/generate',
   save: 'dsh-creative/save',
   open: 'dsh-creative/open',
@@ -610,6 +611,17 @@ export function createHttpBackend(): Backend {
       const body = await callHost(ROUTES.history, signal === undefined ? {} : { signal })
       if (!Array.isArray(body.images)) return []
       return body.images.map(toImage).filter((image): image is GeneratedImage => image !== undefined)
+    },
+
+    /**
+     * 单张图的完整字段（2026-11-17）。
+     *
+     * 历史列表为了瘦身只回精简字段（146 张实测 500 KB → 几十 KB），
+     * 点开某张要回填提示词与参数时用这里取全文。取不到就返回 undefined（界面按降级处理）。
+     */
+    async imageDetail(id, signal) {
+      const body = await callHost(`${ROUTES.imageDetail}/${encodeURIComponent(id)}`, signal === undefined ? {} : { signal })
+      return toImage(body.image)
     },
 
     async saveImage(id, target, signal) {

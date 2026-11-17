@@ -396,6 +396,18 @@ if (typeof firstId === 'string' && firstId !== '') {
   check('GET /image/<id> 200', image.status === 200, String(image.status))
   check('/image/<id> 回了非空字节', image.text.length > 1000, `${image.text.length} chars`)
   /*
+   * 2026-11-17 提速：/history 只回精简字段（提示词 / 参数 / 落盘路径不进列表），
+   * 点开某张时用 /image-detail/<id> 取全文。这两条钉住拆分没退化。
+   */
+  const firstItem = history.body.images[0]
+  check('/history 列表不含整段提示词（瘦身）', firstItem?.prompt === undefined, typeof firstItem?.prompt)
+  check('/history 列表仍带缩略图地址', typeof firstItem?.imageUrl === 'string' && firstItem.imageUrl !== '', String(firstItem?.imageUrl))
+  const detail = await hit('GET', `/dsh-creative/image-detail/${firstId}`)
+  check('GET /image-detail/<id> 200', detail.status === 200, String(detail.status))
+  check('/image-detail 回了提示词与落盘路径',
+    typeof detail.body?.image?.prompt === 'string' && typeof detail.body?.image?.savedPath === 'string',
+    `prompt=${typeof detail.body?.image?.prompt} savedPath=${typeof detail.body?.image?.savedPath}`)
+  /*
    * 缩略图：`?thumb=1` 必须也是 200 —— 有缓存回 160px 小图，没缓存回原图 + 排队生成。
    * 这里只能断言「可用」（生成是异步的，测试跑的时候可能还没好）。
    */

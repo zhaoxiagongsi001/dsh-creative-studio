@@ -36,7 +36,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { configFilePath, imagegenHome, imageOutDir, publicConfig, readConfig, validatePatch, writeConfig } from './config-store.ts'
 import { coercePanelDraft, coercePendingReferences, coerceReferenceSlots, draftFilePath, emptyPanelDraft, MAX_DRAFT_PROMPT, readPanelDraft, writePanelDraft } from './draft-store.ts'
 import { badRequestBody, forbiddenBody, isLoopbackRequest, methodBody, readJsonBody, writeJson } from './http.ts'
-import { copyImageTo, findImage, patchIndexEntry, readImageBytes, readImageIndex, saveGeneratedImage, toClientImage, type StoredParams } from './image-store.ts'
+import { copyImageTo, findImage, patchIndexEntry, readImageBytes, readImageIndex, saveGeneratedImage, toClientImage, toClientImageSummary, type StoredParams } from './image-store.ts'
 import { parseGeneration, getImageModels, getModelCapabilities, postGeneration, FIELD_SPECS, STREAM_FIELD, type GenerateInput, type SupportedParameters } from './openrouter.ts'
 import { clearLogBuffer, flushLogs, hostLog, logCount, logDir, logFilePath, logsAsText, recentLogs } from './log-store.ts'
 import { explorerTarget, openWithDefaultApp } from './open-file.ts'
@@ -155,6 +155,8 @@ export const API = {
    * （2026-10-10 实测踩到：面板里图全裂、`/image/<id>` 回 404 且 content-type 为空。）
    */
   image: '/dsh-creative/image',
+  /** 单张图的完整字段（提示词 / 参数 / 落盘路径）：列表精简后点开某张时按需取。 */
+  imageDetail: '/dsh-creative/image-detail',
   /** 反推主流程：一到三张图（原图 + 可选服饰/姿态参考图）+ 一组勾选项 → 六段提示词。 */
   reverse: '/dsh-creative/reverse',
   /** 反推用的建议卡片库（只读 JSON）。 */
@@ -423,7 +425,37 @@ async function handleHistory(req: IncomingMessage, res: ServerResponse): Promise
     return
   }
   const index = await readImageIndex()
-  writeJson(res, 200, { ok: true, images: index.map(toClientImage) })
+  // 列表只回精简字段：整段提示词与参数由 /image-detail/<id> 按需取（2026-11-17 提速）。
+  writeJson(res, 200, { ok: true, images: index.map(toClientImageSummary) })
+}
+
+/**
+ * `GET /dsh-creative/image-detail/<id>` —— 单张图的完整字段。
+ *
+ * 历史列表（`/history`）只回精简字段，点开某张时用这里取提示词 / 参数 / 落盘路径，
+ * 用于「回填提示词与参数」。列表因此从 ~500 KB 降到几十 KB（146 张实测）。
+ */
+async function handleImageDetail(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (!isLoopbackRequest(req)) {
+    writeJson(res, 403, forbiddenBody())
+    return
+  }
+  if (req.method !== 'GET') {
+    writeJson(res, 405, methodBody(req.method))
+    return
+  }
+  const pathname = pathnameOf(req)
+  const id = decodeURIComponent(pathname.slice(API.imageDetail.length).replace(/^\/+/u, ''))
+  if (id === '') {
+    writeJson(res, 400, failure('bad-id', '缺少图片 id'))
+    return
+  }
+  const entry = await findImage(id)
+  if (entry === undefined) {
+    writeJson(res, 404, failure('not-found', `索引里没有这张图：${id}`))
+    return
+  }
+  writeJson(res, 200, { ok: true, image: toClientImage(entry) })
 }
 
 /** `GET /dsh-creative/image/<id>` —— 把落盘的图喂给浏览器。 */
@@ -1357,6 +1389,7 @@ export function apply(ctx: HostContextLike): void {
           safeRegister(disposers, sctx.webServer, { kind: 'exact', path: API.capabilities, handler: handleCapabilities }, 'capabilities')
           safeRegister(disposers, sctx.webServer, { kind: 'exact', path: API.generate, handler: handleGenerate }, 'generate')
           safeRegister(disposers, sctx.webServer, { kind: 'exact', path: API.history, handler: handleHistory }, 'history')
+          safeRegister(disposers, sctx.webServer, { kind: 'prefix', path: API.imageDetail, handler: handleImageDetail }, 'image-detail')
           safeRegister(disposers, sctx.webServer, { kind: 'exact', path: API.save, handler: handleSave }, 'save')
           safeRegister(disposers, sctx.webServer, { kind: 'exact', path: API.open, handler: handleOpen }, 'open')
           safeRegister(disposers, sctx.webServer, { kind: 'exact', path: API.preset, handler: (req, res) => handlePreset(sctx, req, res) }, 'preset')

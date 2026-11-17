@@ -440,8 +440,10 @@ export interface Backend {
   modelCapabilities(config: PanelConfig, modelId: string, resolution?: string, signal?: AbortSignal): Promise<ModelCapabilities>
   /** 生成一张图。 */
   generate(config: PanelConfig, request: GenerateRequest, signal?: AbortSignal): Promise<GeneratedImage>
-  /** 历史列表（阶段 4 起读宿主索引，最新在前）。 */
+  /** 历史列表（阶段 4 起读宿主索引，最新在前）。列表只含精简字段。 */
   listHistory(signal?: AbortSignal): Promise<GeneratedImage[]>
+  /** 单张图的完整字段（提示词 / 参数 / 落盘路径）：列表精简后点开某张时按需取。 */
+  imageDetail(id: string, signal?: AbortSignal): Promise<GeneratedImage | undefined>
   /**
    * 把某张图另存一份到目录（面板上的「保存」按钮）。
    *
