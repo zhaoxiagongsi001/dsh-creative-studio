@@ -33,7 +33,7 @@
  *    「还没配置」（那是误导），也不静默降级成假数据，而是明说哪里断了。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { createHttpBackend } from './api.ts'
+import { createHttpBackend, hasFullDetail } from './api.ts'
 import { cancelGenerate, clearGeneratedStage, dismissGenerateError, runnerState, startGenerate, subscribeRunner } from './generate-runner.ts'
 import { ArtDefs } from './art.tsx'
 import { Composer, GLOBAL_MAX_REFERENCES, isHiddenParam, prepareReference, referenceLimit, referencesRequired, type ParamState, type Reference } from './Composer.tsx'
@@ -448,6 +448,26 @@ export function ImageGenPanel(): React.JSX.Element {
   )
   /** 点开历史图后取回的完整字段（提示词 / 参数 / 落盘路径），按 id 覆盖精简列表项。 */
   const [detailOverrides, setDetailOverrides] = useState<Record<string, GeneratedImage>>({})
+  /**
+   * 覆盖表上限：只留最近 64 张。
+   *
+   * 一次会话里可能点很多张历史图，不设上限就一直涨（每张几 KB，清空历史后也不回收）。
+   * 64 张足够覆盖「来回翻看」的实际情况（OCR 评审 M4）。
+   */
+  const rememberDetail = useCallback((current: Record<string, GeneratedImage>, detail: GeneratedImage): Record<string, GeneratedImage> => {
+    const next: Record<string, GeneratedImage> = { ...current, [detail.id]: detail }
+    const ids = Object.keys(next)
+    if (ids.length > 64) delete next[ids[0]]
+    return next
+  }, [])
+  /**
+   * `previewId` 的镜像 ref。
+   *
+   * 点历史图是异步取详情，回来时可能用户已经点了另一张 —— 必须拿「当前」预览 id
+   * 比对，而闭包里只有旧 state（OCR 评审 H2：连点会让提示词与预览错配）。
+   */
+  const previewIdRef = useRef<string | undefined>(previewId)
+  useEffect(() => { previewIdRef.current = previewId }, [previewId])
   const [config, setConfig] = useState<PanelConfig | undefined>(panelStore.config)
   const [models, setModels] = useState<ModelOption[]>(panelStore.models)
   /**
@@ -874,6 +894,35 @@ export function ImageGenPanel(): React.JSX.Element {
   }, [history, previewId, detailOverrides])
 
   /**
+   * 舞台上这张图如果是**精简列表项**，自动补一次详情。
+   *
+   * 为什么必须有（OCR 评审 H1，2026-11-17 实测复现）：`/history` 瘦身后列表项没有
+   * `savedPath` / `autoSavedPath`，而舞台恢复（重启后、切走再回来）是**不经过点击**的，
+   * 于是结果行会显示「未保存」—— 图明明已经落盘。用户看到的第一屏就说谎，比慢更糟。
+   *
+   * 只补一次：`detailRequests` 记下已申请过的 id，请求失败也不反复重试（不刷屏）。
+   */
+  const detailRequests = useRef(new Set<string>())
+  useEffect(() => {
+    if (previewId === undefined) return
+    const item = history.find((entry) => entry.id === previewId)
+    if (item === undefined || hasFullDetail(item)) return
+    if (detailOverrides[previewId] !== undefined) return
+    if (detailRequests.current.has(previewId)) return
+    detailRequests.current.add(previewId)
+    void (async () => {
+      try {
+        const detail = await backend.imageDetail(previewId)
+        // 回来时可能已经换图了：只填还停在舞台上的那张。
+        if (detail === undefined || previewIdRef.current !== detail.id) return
+        setDetailOverrides((current) => rememberDetail(current, detail))
+      } catch {
+        // 静默：舞台照样有图，只是「已保存到 …」显示不出来。不打扰用户。
+      }
+    })()
+  }, [previewId, history, detailOverrides, rememberDetail])
+
+  /**
    * 舞台恢复：把「最后一次成功生成的那张」重新推上舞台。
    *
    * 为什么要有这个 effect（而不是挂载时算一次就完）：历史的到达**顺序不定** ——
@@ -1025,7 +1074,7 @@ export function ImageGenPanel(): React.JSX.Element {
      * 取不到就只切预览并如实提示，不假装「已载入」。
      */
     const applyDetail = (detail: GeneratedImage): void => {
-      setDetailOverrides((current) => ({ ...current, [detail.id]: detail }))
+      setDetailOverrides((current) => rememberDetail(current, detail))
       if (prompt.trim() !== '' && prompt !== detail.prompt) setUndoPrompt(prompt)
       setPrompt(detail.prompt)
 
@@ -1050,8 +1099,8 @@ export function ImageGenPanel(): React.JSX.Element {
       notify(result.applied.length > 0 ? `已载入该图的提示词与参数（${result.applied.length} 项）` : '已载入该图的提示词与参数')
     }
 
-    // 已经是完整形状（本次会话刚生成的那张）就不必再跑一趟。
-    if (image.prompt !== '') {
+    // 已经是完整形状（本次会话刚生成的那张 / 已经取过详情）就不必再跑一趟。
+    if (hasFullDetail(image)) {
       applyDetail(image)
       return
     }
@@ -1059,16 +1108,22 @@ export function ImageGenPanel(): React.JSX.Element {
     void (async () => {
       try {
         const detail = await backend.imageDetail(image.id)
+        /*
+         * 回来的路上用户又点了别的图：这次结果作废。
+         * 不比对就会「预览停在 A、提示词却是 B」（OCR 评审 H2）。
+         */
+        if (previewIdRef.current !== image.id) return
         if (detail === undefined) {
           notify('已切到这张图，但取它的提示词失败（记录可能已被清空）', 'err')
           return
         }
         applyDetail(detail)
       } catch (error) {
+        if (previewIdRef.current !== image.id) return
         notify(`已切到这张图，但取它的提示词失败：${error instanceof Error ? error.message : String(error)}`, 'err')
       }
     })()
-  }, [prompt, params, extra, parameters, notify])
+  }, [prompt, params, extra, parameters, notify, rememberDetail])
 
   // ------------------------------------------------- 保存 / 另存为 / 复制
 

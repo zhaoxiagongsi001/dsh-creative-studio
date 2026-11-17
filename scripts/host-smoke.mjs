@@ -402,9 +402,9 @@ if (typeof firstId === 'string' && firstId !== '') {
   const firstItem = history.body.images[0]
   check('/history 列表不含整段提示词（瘦身）', firstItem?.prompt === undefined, typeof firstItem?.prompt)
   check('/history 列表仍带缩略图地址', typeof firstItem?.imageUrl === 'string' && firstItem.imageUrl !== '', String(firstItem?.imageUrl))
-  const detail = await hit('GET', `/dsh-creative/image-detail/${firstId}`)
-  check('GET /image-detail/<id> 200', detail.status === 200, String(detail.status))
-  check('/image-detail 回了提示词与落盘路径',
+  const detail = await hit('GET', `/dsh-creative/detail/${firstId}`)
+  check('GET /detail/<id> 200', detail.status === 200, String(detail.status))
+  check('/detail 回了提示词与落盘路径',
     typeof detail.body?.image?.prompt === 'string' && typeof detail.body?.image?.savedPath === 'string',
     `prompt=${typeof detail.body?.image?.prompt} savedPath=${typeof detail.body?.image?.savedPath}`)
   /*

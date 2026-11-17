@@ -51,9 +51,22 @@ export function thumbPathOf(id: string): string {
  * @param id - 图片 id。
  * @returns 缩略图字节；没有缓存 / 读失败时 undefined。
  */
+/** 最近读过的缩略图（OS page cache 之外再兜一层：历史条滚动会反复请求同一批）。 */
+const thumbCache = new Map<string, Buffer>()
+/** 缓存上限：一张 8 KB，200 张约 1.6 MB，足够覆盖一屏来回滚。 */
+const THUMB_CACHE_LIMIT = 200
+
 export async function readThumbBytes(id: string): Promise<Buffer | undefined> {
+  const cached = thumbCache.get(id)
+  if (cached !== undefined) return cached
   try {
-    return await readFile(thumbPathOf(id))
+    const bytes = await readFile(thumbPathOf(id))
+    if (thumbCache.size >= THUMB_CACHE_LIMIT) {
+      const oldest = thumbCache.keys().next()
+      if (oldest.done !== true) thumbCache.delete(oldest.value)
+    }
+    thumbCache.set(id, bytes)
+    return bytes
   } catch {
     return undefined
   }
@@ -63,16 +76,25 @@ export async function readThumbBytes(id: string): Promise<Buffer | undefined> {
 const pending: string[] = []
 const queued = new Set<string>()
 let running = 0
-/** 已确认不可用的能力（例如 ffmpeg 不存在）：避免每次都白试一次。 */
-let ffmpegUnavailable = false
+/**
+ * ffmpeg 不可用时的静默期。
+ *
+ * 找不到可执行文件就每个请求都 spawn 一次是浪费；但也不能一票否决到重启 ——
+ * 老板可能中途装上 ffmpeg。所以静默 5 分钟后再试。
+ */
+const FFMPEG_RETRY_MS = 5 * 60_000
+let ffmpegRetryAt = 0
+const ffmpegUsable = (): boolean => Date.now() >= ffmpegRetryAt
 
 /** 跑一次 ffmpeg：成功返回 true。 */
 function runFfmpeg(source: string, target: string): Promise<boolean> {
   return new Promise((resolve) => {
     let settled = false
+    let timeout: ReturnType<typeof setTimeout> | undefined
     const done = (ok: boolean): void => {
       if (settled) return
       settled = true
+      if (timeout !== undefined) clearTimeout(timeout)
       resolve(ok)
     }
     try {
@@ -82,14 +104,22 @@ function runFfmpeg(source: string, target: string): Promise<boolean> {
         { windowsHide: true, stdio: 'ignore' },
       )
       child.on('error', () => {
-        ffmpegUnavailable = true
+        ffmpegRetryAt = Date.now() + FFMPEG_RETRY_MS
         done(false)
       })
       child.on('close', (code) => { done(code === 0) })
-      // 兜底：超大图在慢盘上偶尔会久，20 秒还没完就放弃这一次（不影响后续重试）。
-      setTimeout(() => { done(false) }, 20_000).unref?.()
+      /*
+       * 兜底：超大图在慢盘上偶尔会久，20 秒还没完就放弃这一次。
+       * 这里**必须 kill**：只 resolve 不管子进程的话，ffmpeg 还在后台跑，
+       * 甚至会在我们删掉临时文件之后继续往里写（OCR 评审 M1）。
+       */
+      timeout = setTimeout(() => {
+        child.kill()
+        done(false)
+      }, 20_000)
+      timeout.unref?.()
     } catch {
-      ffmpegUnavailable = true
+      ffmpegRetryAt = Date.now() + FFMPEG_RETRY_MS
       done(false)
     }
   })
@@ -114,7 +144,7 @@ async function generateThumb(id: string, source: string): Promise<void> {
 
 /** 队列泵：一次跑一个，跑完接下一个。 */
 function pump(): void {
-  if (running >= CONCURRENCY || pending.length === 0 || ffmpegUnavailable) return
+  if (running >= CONCURRENCY || pending.length === 0 || !ffmpegUsable()) return
   const next = pending.shift()
   if (next === undefined) return
   running += 1
@@ -136,7 +166,7 @@ function pump(): void {
  * @param source - 原图绝对路径。
  */
 export function queueThumb(id: string, source: string): void {
-  if (ffmpegUnavailable || queued.has(id)) return
+  if (!ffmpegUsable() || queued.has(id)) return
   queued.add(id)
   pending.push({ id, source })
   pump()
@@ -158,7 +188,6 @@ export async function backfillThumbs(
 ): Promise<number> {
   let queuedCount = 0
   for (const entry of entries.slice(0, limit)) {
-    if (queuedCount >= limit) break
     const target = thumbPathOf(entry.id)
     let fresh = false
     try {

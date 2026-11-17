@@ -133,6 +133,20 @@ check('docs/person-replace-spec.md 存在', existsSync(path.join(root, 'docs/per
   )
 }
 
+// 缩略图与详情路由（2026-11-17 OCR 评审）：钉住三个容易被「顺手优化」掉的细节。
+{
+  const thumbsSource = await readText('src/thumbs.ts')
+  const indexSource = await readText('src/index.ts')
+  check('缩略图超时会 kill 子进程（不做进程泄漏）', /child\.kill\(\)/u.test(thumbsSource) && /clearTimeout\(timeout\)/u.test(thumbsSource))
+  check('ffmpeg 不可用可恢复（不是一票否决到重启）', /ffmpegRetryAt/u.test(thumbsSource) && /FFMPEG_RETRY_MS/u.test(thumbsSource))
+  // M3：详情路由**不能**与 /image 共享前缀，否则靠注册顺序才不串味。
+  const imagePath = /image: '([^']+)'/u.exec(indexSource)?.[1] ?? ''
+  const detailPath = /imageDetail: '([^']+)'/u.exec(indexSource)?.[1] ?? ''
+  check('详情路由不与 /image 共享前缀（避免 prefix 串味）',
+    imagePath !== '' && detailPath !== '' && !detailPath.startsWith(imagePath),
+    `${imagePath} vs ${detailPath}`)
+}
+
 // 输出
 let failed = 0
 for (const item of results) {

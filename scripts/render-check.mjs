@@ -676,6 +676,20 @@ check(
   check('反推：提示词卡有最小高度（矮窗口里不塌成一条）', /min-height:\s*\d+px/.test(promptCardBlock), promptCardBlock.slice(0, 100))
 }
 
+// 历史详情按需取（2026-11-17 OCR 评审）：列表瘦身后这几条是功能正确性的护栏。
+{
+  const panelText = readFileSync(path.join(root, 'src', 'client', 'ImageGenPanel.tsx'), 'utf8')
+  const apiText = readFileSync(path.join(root, 'src', 'client', 'api.ts'), 'utf8')
+  // H1：舞台恢复的图（不经过点击）也要自动补详情，否则结果行会谎报「未保存」。
+  check('H1 舞台恢复时自动补详情', /自动补一次详情/u.test(panelText) && /imageDetail\(previewId\)/u.test(panelText))
+  // H2：异步详情回来先比对当前预览 id，避免「预览 A、提示词 B」。
+  check('H2 详情返回有竞态守卫', /previewIdRef\.current !== /u.test(panelText))
+  // M2：判据看「完整字段」而不是 prompt 是否为空。
+  check('M2 用 hasFullDetail 判断是否需要取详情', /export function hasFullDetail/u.test(apiText) && /hasFullDetail\(/u.test(panelText))
+  // M4：覆盖表有上限，不许无限增长。
+  check('M4 详情覆盖表有上限', /ids\.length > 64/u.test(panelText))
+}
+
 // 侧栏那一行的 label 是函数：壳每次取都会调，第二次取必须还是同一个值。
 
 check(

@@ -155,8 +155,13 @@ export const API = {
    * （2026-10-10 实测踩到：面板里图全裂、`/image/<id>` 回 404 且 content-type 为空。）
    */
   image: '/dsh-creative/image',
-  /** 单张图的完整字段（提示词 / 参数 / 落盘路径）：列表精简后点开某张时按需取。 */
-  imageDetail: '/dsh-creative/image-detail',
+  /**
+   * 单张图的完整字段（提示词 / 参数 / 落盘路径）：列表精简后点开某张时按需取。
+   *
+   * 故意**不与 `/image` 共享前缀**：`/image` 是 prefix 路由，`/image-detail/<id>`
+   * 会先命中它（谁先注册谁赢），那样换个注册顺序就静默 404（OCR 评审 M3，2026-11-17）。
+   */
+  imageDetail: '/dsh-creative/detail',
   /** 反推主流程：一到三张图（原图 + 可选服饰/姿态参考图）+ 一组勾选项 → 六段提示词。 */
   reverse: '/dsh-creative/reverse',
   /** 反推用的建议卡片库（只读 JSON）。 */
@@ -430,10 +435,13 @@ async function handleHistory(req: IncomingMessage, res: ServerResponse): Promise
 }
 
 /**
- * `GET /dsh-creative/image-detail/<id>` —— 单张图的完整字段。
+ * `GET /dsh-creative/detail/<id>` —— 单张图的完整字段。
  *
  * 历史列表（`/history`）只回精简字段，点开某张时用这里取提示词 / 参数 / 落盘路径，
  * 用于「回填提示词与参数」。列表因此从 ~500 KB 降到几十 KB（146 张实测）。
+ *
+ * 路径用 `/detail/<id>` 而不是 `/image-detail/<id>`：后者是 `/image` prefix 路由的子串，
+ * 靠注册顺序才不串味，太脆。
  */
 async function handleImageDetail(req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (!isLoopbackRequest(req)) {

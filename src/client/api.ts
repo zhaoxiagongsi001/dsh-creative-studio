@@ -54,7 +54,7 @@ const ROUTES = {
   models: 'dsh-creative/models',
   capabilities: 'dsh-creative/capabilities',
   history: 'dsh-creative/history',
-  imageDetail: 'dsh-creative/image-detail',
+  imageDetail: 'dsh-creative/detail',
   generate: 'dsh-creative/generate',
   save: 'dsh-creative/save',
   open: 'dsh-creative/open',
@@ -369,6 +369,20 @@ export function toImage(raw: unknown): GeneratedImage | undefined {
  * @param raw - 宿主给的 `params`。
  * @returns 参数快照；结构不成形时返回 undefined（当作老条目）。
  */
+/**
+ * 这张图是否带完整字段（提示词 / 参数 / 落盘路径）。
+ *
+ * 2026-11-17 起 `/history` 只回摘要，点开某张才取详情。判断「要不要再取一次」时
+ * **不能看 `prompt !== ''`**：提示词为空的老图会被误判成摘要、每次点击多发一次请求
+ * （OCR 评审 M2）。这里看的是只有完整形状才有的字段。
+ *
+ * @param image - 列表项或详情对象。
+ * @returns 带完整字段时 true。
+ */
+export function hasFullDetail(image: GeneratedImage): boolean {
+  return image.savedPath !== undefined || image.params !== undefined || image.prompt !== ''
+}
+
 export function toImageParams(raw: unknown): ImageParams | undefined {
   if (typeof raw !== 'object' || raw === null) return undefined
   const source = raw as Record<string, unknown>
