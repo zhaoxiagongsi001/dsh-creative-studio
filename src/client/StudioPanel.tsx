@@ -20,7 +20,6 @@ import { ReversePane } from './ReversePane.tsx'
 import { createHttpBackend } from './api.ts'
 import { loadStudioMode, saveStudioMode } from '../reverse/persist.ts'
 import type { Backend, ReferenceSlotPlan } from './types.ts'
-import { PLUGIN_VERSION } from '../shared/version.ts'
 
 /** 宿主健康检查路径。与 `src/index.ts` 的 `API.health` 必须字面一致。 */
 const HEALTH_PATH = 'dsh-creative/health'
@@ -127,37 +126,52 @@ export function StudioPanel(): React.JSX.Element {
 
 
   /**
-   * 插件根节点：**固定定位顶格到自己的槽位区域**（视口高度兜底）。
+   * 插件根节点：**留在正常流里**，但用实测像素高度把面板钉在「可视区以内」。
    *
-   * 2026-11-16 老板连报三次「底部被切 / 模型行不见了」，根因不在面板内部：
-   * DSH 外壳给这个槽位的容器是**内容高度**，插件根节点的 `height: 100%` 于是退化成 auto，
-   * `max-height` 用百分比也救不回来（百分比参照的父级高度同样没有定值）—— 内容一高，
-   * 整块面板比窗口还高，超出部分被窗口边缘切掉，里面的 flex / overflow 全部失效。
+   * 2026-11-16 两版错法的教训（别再犯）：
+   *  - `height: 100%` / `max-height: 100%` / CSS 变量全部无效：外壳给的槽位是**内容高度**，
+   *    百分比高度在 auto 父级下按规范退化成 auto，面板于是比窗口还高、底部被切。
+   *  - `position: fixed` 钉位置更糟：量错了参照（拿到整窗矩形），面板跳到 (0,0) 把侧栏和
+   *    标题栏全盖住；而且元素一旦脱离文档流，外壳槽位塌成 0 高，**再没有自我修正的机会**。
    *
-   * 所以改用**固定定位**：从父槽位量出 left/top/width（这三个值不受父级「高度塌陷」影响，
-   * 始终是对的），高度用 `window.innerHeight - top`（可视内高度，任务栏已扣掉）。
-   * 这样面板被钉死在自己的槽位里，里面所有 flex / overflow 立刻恢复正常。
+   * 现在：先退回 `height: auto` 量出**流内自然位置** top（与高度无关，值准确），
+   * 再把高度写成 `innerHeight - top` 的**像素值**（像素高度永远生效，不依赖父级定高），
+   * 最后自校正：仍越界就按超出量再收 —— 三步之后面板必然落在可视区内，且仍是流内元素，
+   * 侧栏、标题栏、页面滚动全都照常。
    */
   const rootRef = useRef<HTMLDivElement | null>(null)
-  /** 实测到的可用高度（临时诊断用，显示在顶栏小字里）。 */
-  const [availHeight, setAvailHeight] = useState(0)
   useEffect(() => {
     const apply = (): void => {
       const element = rootRef.current
       if (element === null) return
-      const slot = element.parentElement
-      const rect = (slot ?? element).getBoundingClientRect()
-      const top = Math.round(rect.top)
-      const height = Math.max(320, Math.round(window.innerHeight - top))
-      element.style.position = 'fixed'
-      element.style.left = `${Math.round(rect.left)}px`
-      element.style.top = `${top}px`
-      element.style.width = `${Math.round(rect.width)}px`
+      // ① 退回 auto，量「流内自然位置」：top 与高度无关，这一步拿到的才是真值。
+      element.style.height = 'auto'
+      const naturalTop = element.getBoundingClientRect().top
+      // ② 写像素高度：像素值不依赖父级是否定高，所以里面的 flex / overflow 会真正生效。
+      let height = Math.max(320, Math.round(window.innerHeight - naturalTop))
       element.style.height = `${height}px`
-      element.style.zIndex = '1'
-      setAvailHeight(height)
+      // ③ 自校正：外壳可能有底部留白或缩放，仍越界就按超出量再收。
+      const overflow = Math.round(element.getBoundingClientRect().bottom - window.innerHeight)
+      if (overflow > 0) {
+        height = Math.max(320, height - overflow)
+        element.style.height = `${height}px`
+      }
+      /*
+       * 再把「内容区高度」算成像素变量下发。
+       *
+       * 真机实测（2026-11-17）暴露出一个反直觉现象：根节点已经 872px 定高，
+       * 里面的 `.body2` 却是 912px（= 整窗高度）—— 说明 `height: 100%` 这条链在
+       * 外壳的 flex 环境里没有像预期那样解析成父级高度。与其继续赌百分比，
+       * 不如把每一层要的高度都算成像素值：`--studio-body-h` = 根高度 − 顶栏高度。
+       */
+      const topBar = element.querySelector('[class*="topBar"]')
+      const topBarHeight = topBar === null ? 0 : topBar.getBoundingClientRect().height
+      const bodyHeight = Math.max(200, Math.round(element.getBoundingClientRect().height - topBarHeight))
+      element.style.setProperty('--studio-body-h', `${bodyHeight}px`)
     }
     apply()
+    // 挂载瞬间外壳可能还没完成布局，下一帧再量一次。
+    const raf = typeof requestAnimationFrame === 'undefined' ? undefined : requestAnimationFrame(apply)
     window.addEventListener('resize', apply)
     // 外壳侧栏折叠 / 切模式也会改变槽位位置与宽度，跟着重算。
     const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(apply)
@@ -167,6 +181,7 @@ export function StudioPanel(): React.JSX.Element {
       if (parent !== null && parent !== undefined) observer.observe(parent)
     }
     return () => {
+      if (raf !== undefined && typeof cancelAnimationFrame !== 'undefined') cancelAnimationFrame(raf)
       window.removeEventListener('resize', apply)
       observer?.disconnect()
     }
@@ -207,14 +222,6 @@ export function StudioPanel(): React.JSX.Element {
           </button>
         </div>
         <span className={styles.spacer} />
-        {/*
-          临时诊断小字（2026-11-16）：连续几轮「改了界面没变化」，无法判断跑的是哪一版、
-          量到的可用高度是多少。这行把两个数直接印在界面上 —— 老板截图即可完成核对。
-          布局问题确认修好后**必须删掉**（老板不喜欢界面留调试元素）。
-        */}
-        <span className={styles.buildChip} title="临时诊断：插件版本 · 实测可用高度">
-          v{PLUGIN_VERSION} · {availHeight > 0 ? `${availHeight}px` : '测量中'}
-        </span>
       </div>
 
       {mode === 'word' ? (

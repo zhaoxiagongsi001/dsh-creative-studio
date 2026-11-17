@@ -48,6 +48,9 @@
   font-weight: 600;
   line-height: 24px;
   white-space: nowrap;
+  max-width: 46vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .sub {
@@ -84,6 +87,9 @@
   line-height: 1;
   cursor: pointer;
   white-space: nowrap;
+  max-width: 46vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .modeBtn:hover { color: var(--dsw-alias-label-secondary); }
@@ -135,6 +141,8 @@
 .imageBody {
   flex: 1;
   min-height: 0;
+  /* 像素高度由 StudioPanel 实测下发（见那里的注释）：百分比在这种外壳里解析不可靠。 */
+  height: var(--studio-body-h, auto);
   display: flex;
   min-width: 0;
 }
@@ -149,4 +157,7 @@
   color: var(--dsw-alias-label-tertiary);
   background: var(--dsw-alias-bg-l2);
   white-space: nowrap;
+  max-width: 46vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

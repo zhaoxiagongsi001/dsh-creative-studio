@@ -30,7 +30,9 @@
 .panel {
   display: flex;
   flex-direction: column;
-  height: 100%;
+  /* 像素高度由 StudioPanel 实测下发（--studio-body-h）；
+     百分比在真机外壳里会解析成整窗高度，导致内容区比面板还高、底部被切。 */
+  height: var(--studio-body-h, 100%);
   min-height: 0;
   min-width: 0;
   overflow: hidden;

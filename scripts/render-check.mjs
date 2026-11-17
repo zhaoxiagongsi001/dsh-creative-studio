@@ -625,12 +625,21 @@ check(
   const rootAt = studioCss.indexOf('.root {')
   const rootBlock = rootAt < 0 ? '' : studioCss.slice(rootAt, studioCss.indexOf('}', rootAt))
   check('根节点有 100% 兜底高度（首帧不闪塌）', /height:\s*100%/.test(rootBlock), rootBlock.slice(0, 90))
+  const studioCssForPanel = readFileSync(path.join(root, 'src', 'client', 'studio.module.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+  check('内容区用像素变量定高（百分比在外壳里靠不住）', /height:\s*var\(--studio-body-h/.test(studioCssForPanel), 'studio.module.css .imageBody')
+  const panelCssForHeight = readFileSync(path.join(root, 'src', 'client', 'panel.module.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+  const panelBlock = (() => {
+    const at = panelCssForHeight.indexOf('.panel {')
+    return at < 0 ? '' : panelCssForHeight.slice(at, panelCssForHeight.indexOf('}', at))
+  })()
+  check('生图面板高度也读像素变量', /height:\s*var\(--studio-body-h/.test(panelBlock), panelBlock.slice(0, 90))
   check('根节点挂 data-studio-root（实测定位用）', panel.includes('data-studio-root'))
   const panelSrc = readFileSync(path.join(root, 'src', 'client', 'StudioPanel.tsx'), 'utf8')
-  // 2026-11-16：外壳给的是「内容高度」，`height: 100%` 会退化成 auto 导致整块面板溢出被切；
-  // 所以组件改用固定定位把面板钉在自己的槽位里。这两条断言守住链路。
-  check('组件用固定定位钉住槽位', panelSrc.includes("style.position = 'fixed'") && panelSrc.includes('window.innerHeight'))
-  check('固定定位的 left/top/width 取自父槽位', panelSrc.includes('getBoundingClientRect()') && panelSrc.includes('parentElement'))
+  // 2026-11-16 最终方案：留在正常流（不动侧栏/标题栏），用实测像素高度 + 自校正把面板钉在可视区内，
+  // 并把内容区高度以像素变量下发（百分比在外壳的 flex 环境里不可靠）。这三条守住链路。
+  check('组件实测流内位置并写成像素高度', panelSrc.includes("element.style.height = 'auto'") && panelSrc.includes('window.innerHeight'))
+  check('组件下发内容区像素高度变量', panelSrc.includes("setProperty('--studio-body-h'"))
+  check('组件不再使用固定定位（会盖住外壳侧栏与标题栏）', !panelSrc.includes("style.position = 'fixed'"))
 }
 
 // ------------------------------------------------------------------ 反推面板（图→词）布局回归
@@ -645,11 +654,15 @@ check(
     return reverseCss.slice(at, reverseCss.indexOf('}', at))
   }
   const card = block('.promptCard')
-  check('反推：长提示词在卡片内滚动（不出界）', /flex:\s*1/.test(card) && /min-height:\s*0/.test(card) && /overflow:\s*auto/.test(card), card.slice(0, 100))
+  check('反推：长提示词在卡片内滚动（不出界）', /flex:\s*1/.test(card) && /min-height:\s*\d+px/.test(card) && /overflow:\s*auto/.test(card), card.slice(0, 100))
   const foot = block('.leftFoot')
   check('反推：底部按钮贴底且不被压缩', /margin-top:\s*auto/.test(foot) && /flex:\s*none/.test(foot), foot.slice(0, 100))
   const right = block('.right')
-  check('反推：右栏自身不滚（滚动只发生在内部卡片）', /overflow:\s*hidden/.test(right) && /min-height:\s*0/.test(right), right.slice(0, 100))
+  check('反推：窗口压矮时右栏可滚（不裁切内容）', /overflow-y:\s*auto/.test(right) && /min-height:\s*0/.test(right), right.slice(0, 100))
+  const leftCol = block('.left')
+  check('反推：窗口压矮时左栏可滚（不裁掉底部按钮）', /overflow-y:\s*auto/.test(leftCol), leftCol.slice(0, 100))
+  const promptCardBlock = block('.promptCard')
+  check('反推：提示词卡有最小高度（矮窗口里不塌成一条）', /min-height:\s*\d+px/.test(promptCardBlock), promptCardBlock.slice(0, 100))
 }
 
 // 侧栏那一行的 label 是函数：壳每次取都会调，第二次取必须还是同一个值。

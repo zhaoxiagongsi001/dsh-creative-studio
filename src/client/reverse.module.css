@@ -12,7 +12,9 @@
   min-height: 0;
   min-width: 0;
   padding: 0 16px 16px 24px;
-  overflow: hidden;
+  /* 同 .right：窗口压矮时允许滚，不要把「反推」按钮裁掉（2026-11-17 实测 1024×768）。 */
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .rowLabel {
@@ -295,7 +297,10 @@
   min-height: 0;
   min-width: 0;
   padding: 0 24px 16px 0;
-  overflow: hidden;
+  /* 窗口变矮时**允许滚动**而不是裁切（2026-11-17 实测 1024×768 右栏被切成一半）。
+     参数带 + 参数影响条是定高的，提示词卡自己会滚，整栏再兜一层滚动。 */
+  overflow-y: auto;
+  overflow-x: hidden;
   /* 「全部档位说明」弹层靠绝对定位盖在右栏上，不参与布局高度 */
   position: relative;
 }
@@ -523,8 +528,10 @@
 
 /* 提示词卡片：六段结构化渲染 */
 .promptCard {
-  flex: 1;
-  min-height: 0;
+  /* 矮窗口里也别塌成一条：给个最小高度，超出部分由卡片自己滚动。
+     （2026-11-17：1024×768 实测右栏内容比可视区高，靠这一条 + 整栏滚动兜住。） */
+  flex: 1 1 auto;
+  min-height: 140px;
   border-radius: var(--dsw-radius-sm);
   background: var(--dsw-alias-bg-layer-1);
   padding: 16px 20px;
