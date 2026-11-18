@@ -1242,9 +1242,23 @@
 
 .histItem {
   position: relative;
-  /* 146 张缩略图的渲染开销：让浏览器跳过视口外条目的布局与绘制（滚动时再算）。 */
-  content-visibility: auto;
-  contain-intrinsic-size: 76px 76px;
+  /*
+   * 2026-11-18（v0.4.2）：**绝对不能用 `content-visibility: auto`**。
+   *
+   * v0.3.11 为了省渲染，给每个缩略图加了 `content-visibility: auto` +
+   * `contain-intrinsic-size: 76px 76px`。后果是：在横向滚动容器里，条目进出视口时浏览器
+   * 会按 intrinsic 尺寸重算布局，并把 `scrollLeft` **打回 0** —— 表现就是「拖一下/滚一下
+   * 立刻被刷新回最左边，像拖不动」。
+   *
+   * 2026-11-18 真机（DSH 内，153 条历史）实测 A/B：
+   *   保留 content-visibility：写 `scrollLeft = 500`，同步读 500，300ms 后变 0；
+   *   去掉 content-visibility：同样写入，300ms 后仍是 500。
+   * 拖动逻辑本身没问题（写入量正确递增，也无 remount），纯粹是这条 CSS 在捣鬼。
+   *
+   * 性能改用 `contain: layout paint`：只隔离布局与绘制影响、**不跳过尺寸计算**，不会
+   * 触发上述重算。缩略图本身已是 160px 小图（v0.3.11 宿主端缓存），全量渲染可接受。
+   */
+  contain: layout paint;
   flex: none;
   width: 76px;
   height: 76px;

@@ -589,6 +589,33 @@ checkContains(slotsPartial, '加参考图（还差 1 张）', '生图：未满�
     /cursor:\s*grab/.test(viewport) && /user-select:\s*none/.test(viewport) && panelCss.includes('.historyViewport.panning'),
     viewport.slice(0, 80),
   )
+  /*
+   * 2026-11-18 真机复现（DSH 内、153 条历史）：`content-visibility: auto` 会让横向滚动容器
+   * 在条目进出视口时按 intrinsic 尺寸重算布局，把 `scrollLeft` 打回 0 —— 表现就是
+   * 「拖一下 / 滚一下立刻被刷新回最左边，像拖不动」。
+   * A/B 实测：保留时写 `scrollLeft = 500`，300ms 后变回 0；去掉后稳定在 500。
+   * 这里锁死两点：不许再出现 content-visibility（全站），缩略图用 contain 省渲染。
+   *
+   * 注意 `.histItem` 有多个选择器块（`.historyViewport.panning .histItem` 等），
+   * 用 `indexOf('.histItem {')` 会先撞上前面的 `.panning .histItem`，必须按块精确取。
+   */
+  const histItemBlocks = [...panelCss.matchAll(/\.histItem\s*\{([^}]*)\}/g)].map((m) => m[1])
+  const histItem = histItemBlocks.find((b) => /position:\s*relative/.test(b)) ?? ''
+  check(
+    '缩略图禁用 content-visibility / contain-intrinsic-size（否则横向滚动被打回最左边）',
+    histItem !== '' && !/content-visibility/.test(histItem) && !/contain-intrinsic-size/.test(histItem),
+    histItem.slice(0, 100),
+  )
+  check(
+    '缩略图用 contain: layout paint 省渲染（只隔离布局与绘制，不跳过尺寸计算）',
+    /contain:\s*layout paint/.test(histItem),
+    histItem.slice(0, 100),
+  )
+  check(
+    '全站禁用 content-visibility（已确认的「滚动位置被重置」元凶）',
+    !/content-visibility/.test(panelCss),
+    (panelCss.match(/content-visibility[^;]*;/g) ?? []).join(' '),
+  )
   check('预览高度上限走 CSS 变量（图片宽度按它换算）', blockOf('.result').includes('--stage-max-h') && blockOf('.stage').includes('var(--stage-max-h)'))
   // 2026-11-16 老板：「红框位置还有点空」→ 改成预览吃满剩余行高、只留 560px 上限；
   // 行模板必须是「可缩的 1fr + 两条定高」，否则预览不再自适应（要么留空、要么把历史挤掉）。
