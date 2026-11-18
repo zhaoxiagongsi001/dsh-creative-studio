@@ -569,11 +569,25 @@ checkContains(slotsPartial, '加参考图（还差 1 张）', '生图：未满�
     viewport.slice(0, 80),
   )
   const track = blockOf('.scrollTrack')
+  const trackVisual = blockOf('.scrollTrack::before')
   const thumb = blockOf('.scrollThumb')
   check(
-    '自绘常显滚动条：8px 轨道 + 可拖拇指（老板截图 ④）',
-    /height:\s*8px/.test(track) && /position:\s*absolute/.test(thumb) && /cursor:\s*grab/.test(thumb),
+    '自绘常显滚动条：12px 命中区 + 8px 视觉轨道 + 可拖拇指（老板截图 ④）',
+    /height:\s*12px/.test(track) && /inset:\s*2px 0/.test(trackVisual) && /position:\s*absolute/.test(thumb) && /cursor:\s*grab/.test(thumb),
     `${track.slice(0, 40)} | ${thumb.slice(0, 40)}`,
+  )
+  // 2026-11-18 老板：「滚动条拖不动，只能在最左边」「小图区想左右拖动」。
+  // 8px 轨道里只有 40px 拇指，按偏就等于没按到；缩略图区也没有拖动入口。
+  // 命中区放宽到 12px（总高不变），并给整个缩略图区加抓手光标 + 拖动中 grabbing 态。
+  check(
+    '滚动条命中区比视觉轨道高（8px 条按不准）',
+    parseInt(track.match(/height:\s*(\d+)px/)?.[1] ?? '0', 10) > parseInt(trackVisual.match(/height:\s*(\d+)px/)?.[1] ?? '0', 10),
+    track.slice(0, 60),
+  )
+  check(
+    '缩略图区可按住左右拖动（抓手光标 + dragging 态）',
+    /cursor:\s*grab/.test(viewport) && /user-select:\s*none/.test(viewport) && panelCss.includes('.historyViewport.panning'),
+    viewport.slice(0, 80),
   )
   check('预览高度上限走 CSS 变量（图片宽度按它换算）', blockOf('.result').includes('--stage-max-h') && blockOf('.stage').includes('var(--stage-max-h)'))
   // 2026-11-16 老板：「红框位置还有点空」→ 改成预览吃满剩余行高、只留 560px 上限；

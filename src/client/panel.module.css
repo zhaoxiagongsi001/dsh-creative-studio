@@ -1183,7 +1183,17 @@
   overflow-y: hidden;
   scrollbar-width: none;
   overscroll-behavior-x: contain;
+  /*
+   * 缩略图区可以按住左右拖（老板 2026-11-18）。抓手光标是唯一的「这里能拖」提示，
+   * 所以必须给；`user-select: none` 避免拖动时把缩略图下方的文字选成蓝色。
+   * 单个缩略图仍然是 `cursor: pointer`（点一下换成预览），拖动时统一变 grabbing。
+   */
+  cursor: grab;
+  user-select: none;
 }
+
+.historyViewport.panning,
+.historyViewport.panning .histItem { cursor: grabbing; }
 
 .historyViewport::-webkit-scrollbar {
   display: none;
@@ -1191,18 +1201,34 @@
 
 .historyScroller { min-width: 0; }
 
+/*
+ * 滚动条：**命中区 12px、视觉轨道 8px**。
+ *
+ * 老板 2026-11-18 报「拖不动」。8px 高的条在 225% 缩放的 Windows 上只有 18 物理像素，
+ * 稍微按偏一点就落到轨道空白处（旧实现那里只跳一次、不跟手），手感等于「拖不动」。
+ * 这里把可点击/可拖的高度加到 12px，但视觉上仍是 8px 细条 —— 命中区靠 `::before`
+ * 之外的透明区域提供，总高（12 + 2 margin）与原 8 + 6 相同，历史区高度不变。
+ */
 .scrollTrack {
   position: relative;
-  height: 8px;
-  margin-top: 6px;
+  height: 12px;
+  margin-top: 2px;
+  cursor: pointer;
+  touch-action: none;
+}
+
+/* 视觉轨道：细、浅、圆角，8px 常驻可见（老板 2026-11-16 截图 ④ 的形态）。 */
+.scrollTrack::before {
+  content: '';
+  position: absolute;
+  inset: 2px 0;
   border-radius: 4px;
   background: var(--dsw-alias-bg-multi-select);
-  cursor: pointer;
 }
 
 .scrollThumb {
   position: absolute;
-  top: 0;
+  top: 2px;
   left: 0;
   height: 8px;
   border-radius: 4px;

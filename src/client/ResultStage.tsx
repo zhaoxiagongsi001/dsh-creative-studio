@@ -419,21 +419,53 @@ export interface HistoryStripProps {
   onContextMenu?: (image: GeneratedImage, position: { x: number; y: number }) => void
 }
 
+/** 自绘拇指的最小宽度（px）：几百张图时按比例算出来只有几像素，抓不住。 */
+const THUMB_MIN_WIDTH = 40
+/** 拖动平移的启动阈值（px）：小于它算「点一下换预览」，大于它才算拖动。 */
+const PAN_THRESHOLD = 4
+
 /**
- * 常显横向滚动条（自绘）。
+ * 常显横向滚动条（自绘）+ 缩略图区拖拽平移。
  *
  * 老板 2026-11-16 截图 ④：「左右拉动选择，同时底部带有横向滚动条」。
  * Windows / Chromium 的原生横条是**覆盖式**的 —— 不悬停就看不见（实测滚动条厚度 0px），
  * 用户以为拖不动、找不到滚动条。所以这里自己画一条：8px 轨道 + 可拖拇指，常驻可见。
+ *
+ * 2026-11-18 老板报「滚动条拖不动，一直停最左边」「小图区想左右拖动」。旧实现有两个硬伤：
+ *
+ *  1. 把 `setPointerCapture` 挂在拇指上、靠 React 的 `onPointerMove` 跟手。捕获一旦抛错
+ *     （元素被重渲染换掉、pointerId 失效都会抛），后面那行 `drag.current = …` 就永远不执行，
+ *     拖动**静默失效** —— 界面没有任何报错，只有「拖不动」。现在改成 pointerdown 记起点、
+ *     move/up 挂在 window 上，最坏情况只是不再捕获，跟手不丢。
+ *  2. 只有拇指能拖，而拇指最短 40px、轨道 8px 高，按偏一点就等于没按到。现在整条轨道都能
+ *     按下拖动：按在拇指上从当前位置接着拖，按在空白处先跳到按点再跟手。
  *
  * 原生滚动仍然保留（`overflow-x: auto`），只是把原生条用 CSS 藏掉 —— 滚轮 / 触控板 /
  * shift+滚轮 照旧能用，自绘条只是多一条「看得见、抓得住」的入口。
  */
 function HistoryScroller(props: { children: React.ReactNode; itemCount: number }): React.JSX.Element {
   const viewport = useRef<HTMLDivElement | null>(null)
+  const thumbEl = useRef<HTMLDivElement | null>(null)
   const [thumb, setThumb] = useState({ width: 0, left: 0, track: 0 })
-  /** 拖动中：记录起点，避免每帧读 state 造成抖动。 */
-  const drag = useRef<{ startX: number; startScroll: number } | null>(null)
+  const [panning, setPanning] = useState(false)
+  /**
+   * 拖动状态的唯一事实源。
+   *
+   * `kind: 'bar'` = 拖自绘滚动条；`kind: 'pan'` = 在缩略图区按住拖动。
+   * 只记起点（按下时的 clientX 与 scrollLeft），每帧按位移重算目标位置 —— 这样即使
+   * 中间有别的因素改了 scrollLeft（滚动事件、尺寸重算），拖动也不会累积漂移。
+   */
+  const drag = useRef<{ kind: 'bar' | 'pan'; startX: number; startScroll: number } | null>(null)
+  /** 拇指最新几何：拖动回调里要读，放进 effect 依赖会让每次滚动都重挂监听。 */
+  const thumbSize = useRef(thumb)
+  useEffect(() => { thumbSize.current = thumb }, [thumb])
+  /**
+   * 这一次按下之后到底拖动过没有。
+   *
+   * 拖动结束浏览器仍会补一个 click（多半落在某张缩略图上），不吞掉它，老板「左右拖一下」
+   * 就会顺手把预览换成松手位置那张图。
+   */
+  const dragged = useRef(false)
 
   const sync = useCallback((): void => {
     const el = viewport.current
@@ -444,8 +476,7 @@ function HistoryScroller(props: { children: React.ReactNode; itemCount: number }
       return
     }
     const track = clientWidth
-    // 拇指最少 36px：图多到几百张时按比例算出来只有几像素，抓不住。
-    const width = Math.max(36, Math.round((clientWidth / scrollWidth) * track))
+    const width = Math.max(THUMB_MIN_WIDTH, Math.round((clientWidth / scrollWidth) * track))
     const maxScroll = scrollWidth - clientWidth
     const left = Math.round((Math.min(Math.max(scrollLeft, 0), maxScroll) / maxScroll) * (track - width))
     setThumb((prev) => (prev.width === width && prev.left === left && prev.track === track ? prev : { width, left, track }))
@@ -461,49 +492,134 @@ function HistoryScroller(props: { children: React.ReactNode; itemCount: number }
     return () => { observer.disconnect() }
   }, [sync, props.itemCount])
 
-  const onThumbDown = (event: React.PointerEvent<HTMLDivElement>): void => {
+  /** 写滚动位置，夹在 [0, max] 内；越界值浏览器会自己处（这里先夹一次更可预测）。 */
+  const scrollTo = useCallback((el: HTMLDivElement, next: number): void => {
+    const max = Math.max(0, el.scrollWidth - el.clientWidth)
+    el.scrollLeft = Math.min(Math.max(next, 0), max)
+  }, [])
+
+  /*
+   * move / up 挂在 window 上，而不是拇指自己身上。
+   *
+   * 三个理由：
+   *  1. 不依赖 `setPointerCapture` —— 它抛错就会让整段拖动静默失效（旧实现的坑）；
+   *  2. 指针移出 8px 高的拇指、甚至移出面板，拖动都不断；
+   *  3. 缩略图区的「按住拖动平移」和滚动条拖动共用同一套状态，不会两条逻辑打架。
+   */
+  useEffect(() => {
+    const onMove = (event: PointerEvent): void => {
+      const el = viewport.current
+      const start = drag.current
+      if (el === null || start === null) return
+      const dx = event.clientX - start.startX
+      if (start.kind === 'bar') {
+        const { track, width } = thumbSize.current
+        const span = track - width
+        if (span <= 0) return
+        if (Math.abs(dx) > 1) dragged.current = true
+        scrollTo(el, start.startScroll + (dx / span) * (el.scrollWidth - el.clientWidth))
+        return
+      }
+      // 平移：超过阈值才真拖，否则保留「点一下选图」。
+      if (!dragged.current && Math.abs(dx) < PAN_THRESHOLD) return
+      dragged.current = true
+      setPanning((prev) => (prev ? prev : true))
+      scrollTo(el, start.startScroll - dx)
+    }
+    const onUp = (): void => {
+      drag.current = null
+      setPanning((prev) => (prev ? false : prev))
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
+    return () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
+    }
+  }, [scrollTo])
+
+  /*
+   * 竖向滚轮也横向滚。
+   *
+   * 历史条只有横向一维，鼠标滚轮默认什么都没发生，老板会以为「滚不动」。这里把 deltaY
+   * 映射成横向位移；`ctrl`（捏合缩放）和 `shift`（系统会把竖滚转成横滚）留给浏览器。
+   * 必须用原生监听 + `passive: false` —— React 的 onWheel 是 passive 的，preventDefault 无效。
+   */
+  useEffect(() => {
     const el = viewport.current
     if (el === null) return
+    const onWheel = (event: WheelEvent): void => {
+      if (event.ctrlKey || event.shiftKey) return
+      if (el.scrollWidth <= el.clientWidth + 1) return
+      const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+      if (delta === 0) return
+      event.preventDefault()
+      el.scrollLeft += delta
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => { el.removeEventListener('wheel', onWheel) }
+  }, [])
+
+  /**
+   * 轨道上按下 = 开始拖。整条轨道都是命中区，不用瞄准 40px 的拇指。
+   *
+   * 按在拇指上从当前位置接着拖；按在轨道空白处先把拇指中心对齐到按点（等价于原来的
+   * 「点轨道跳转」），随后继续移动仍然是跟手的连续拖动。
+   */
+  const onBarDown = (event: React.PointerEvent<HTMLDivElement>): void => {
+    if (event.button !== 0) return
+    const el = viewport.current
+    const { track, width } = thumbSize.current
+    if (el === null || width === 0 || track <= width) return
     event.preventDefault()
-    event.currentTarget.setPointerCapture(event.pointerId)
-    drag.current = { startX: event.clientX, startScroll: el.scrollLeft }
+    dragged.current = false
+    let startScroll = el.scrollLeft
+    if (event.target !== thumbEl.current) {
+      const rect = event.currentTarget.getBoundingClientRect()
+      const ratio = (event.clientX - rect.left - width / 2) / (track - width)
+      startScroll = Math.min(Math.max(ratio, 0), 1) * (el.scrollWidth - el.clientWidth)
+      scrollTo(el, startScroll)
+    }
+    drag.current = { kind: 'bar', startX: event.clientX, startScroll }
   }
 
-  const onThumbMove = (event: React.PointerEvent<HTMLDivElement>): void => {
+  /** 缩略图区按下 = 准备拖拽平移（不在 pointerdown 里 preventDefault，否则 click 没了）。 */
+  const onViewportDown = (event: React.PointerEvent<HTMLDivElement>): void => {
+    if (event.button !== 0) return
     const el = viewport.current
-    const start = drag.current
-    if (el === null || start === null) return
-    const span = thumb.track - thumb.width
-    if (span <= 0) return
-    const maxScroll = el.scrollWidth - el.clientWidth
-    el.scrollLeft = start.startScroll + ((event.clientX - start.startX) / span) * maxScroll
+    if (el === null || el.scrollWidth <= el.clientWidth + 1) return
+    dragged.current = false
+    drag.current = { kind: 'pan', startX: event.clientX, startScroll: el.scrollLeft }
   }
 
-  const endDrag = (): void => { drag.current = null }
-
-  /** 点轨道空白处 = 把拇指跳过去并居中到那个位置。 */
-  const onTrackDown = (event: React.MouseEvent<HTMLDivElement>): void => {
-    const el = viewport.current
-    if (el === null || thumb.width === 0) return
-    const rect = event.currentTarget.getBoundingClientRect()
-    const ratio = (event.clientX - rect.left - thumb.width / 2) / Math.max(1, thumb.track - thumb.width)
-    el.scrollLeft = Math.min(Math.max(ratio, 0), 1) * (el.scrollWidth - el.clientWidth)
+  /** 拖动之后补发的那个 click 要吞掉，见 `dragged` 的注释。 */
+  const onClickCapture = (event: React.MouseEvent<HTMLDivElement>): void => {
+    if (!dragged.current) return
+    dragged.current = false
+    event.preventDefault()
+    event.stopPropagation()
   }
 
   return (
     <div className={css.historyScroller}>
-      <div ref={viewport} className={css.historyViewport} onScroll={sync} data-act="history-viewport">
+      <div
+        ref={viewport}
+        className={panning ? `${css.historyViewport} ${css.panning}` : css.historyViewport}
+        onScroll={sync}
+        onPointerDown={onViewportDown}
+        onClickCapture={onClickCapture}
+        data-act="history-viewport"
+      >
         {props.children}
       </div>
       {thumb.width > 0 && (
-        <div className={css.scrollTrack} onMouseDown={onTrackDown} data-act="history-scrollbar">
+        <div className={css.scrollTrack} onPointerDown={onBarDown} data-act="history-scrollbar">
           <div
+            ref={thumbEl}
             className={css.scrollThumb}
             style={{ width: `${thumb.width}px`, transform: `translateX(${thumb.left}px)` }}
-            onPointerDown={onThumbDown}
-            onPointerMove={onThumbMove}
-            onPointerUp={endDrag}
-            onPointerCancel={endDrag}
             role="presentation"
           />
         </div>
