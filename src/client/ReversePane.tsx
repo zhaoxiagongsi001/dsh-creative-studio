@@ -35,7 +35,7 @@ import {
 } from '../reverse/persist.ts'
 import type { ActiveModelResult, Backend, ReferenceSlotPlan, ReverseCard, ReverseCardGroup, ReverseOptions, ReverseSkillStatus } from './types.ts'
 import { PARAM_NOTE_GROUPS, activeNotes, type ActiveNote, type ParamNoteGroupId } from '../shared/param-notes.ts'
-import { clothingIssue, poseSelectable, optionsOf } from '../reverse/spec.ts'
+import { clothingIssue, poseSelectable, optionsOf, defaultOf, personOf, clothingOf, poseOf, redrawOf, lockStrengthOf, nsfwOf, dialectOf } from '../reverse/spec.ts'
 import { buildDelta, referenceHintText } from '../reverse/delta.ts'
 import { advancedSummary } from './reverse-ui.ts'
 
@@ -665,14 +665,14 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
   /** 弹层里某个档位是不是当前选中的（高亮用）。 */
   const noteActive = (group: ParamNoteGroupId, id: string): boolean => {
     switch (group) {
-      case 'person': return (options.person ?? 'none') === id
-      case 'lock': return (options.lockStrength ?? 'medium') === id
-      case 'clothing': return (options.clothing ?? 'B1') === id
-      case 'pose': return (options.pose ?? 'C1') === id
-      case 'redraw': return (options.redraw ?? 'D2') === id
+      case 'person': return personOf(options) === id
+      case 'lock': return lockStrengthOf(options) === id
+      case 'clothing': return clothingOf(options) === id
+      case 'pose': return poseOf(options) === id
+      case 'redraw': return redrawOf(options) === id
       case 'locks': return selectedLocks.includes(id)
-      case 'nsfw': return (options.nsfw ?? '') === id
-      case 'dialect': return (options.dialect ?? 'gpt') === id
+      case 'nsfw': return nsfwOf(options) === id
+      case 'dialect': return dialectOf(options) === id
       case 'cards': return selectedCards.length > 0
       case 'extra': return (options.extra ?? '').trim() !== ''
       default: return false
@@ -680,7 +680,7 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
   }
 
   /** 是否在做身份替换（决定锁脸强度与姿态档是否可用）。 */
-  const personActive = (options.person ?? 'none') !== 'none'
+  const personActive = personOf(options) !== 'none'
   /**
    * 姿态档只在 A2 可选。
    *
@@ -693,14 +693,20 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
   /** B3 自填的问题提示（通过时为 undefined）。 */
   const clothingProblem = options.clothing === 'B3' ? clothingIssue(options.clothingText ?? '') : undefined
 
+  /**
+   * 「已选 N」= 勾了几项，不是「偏离默认几项」。
+   *
+   * 2026-11-18 默认改成只换脸 + 全锁之后，这里的判据必须和 `defaultOf()` 比：
+   * 以前写死 `=== 'B1'` / `=== 'D2'`，默认一换就会把默认档也算成「已改」，计数虚高。
+   */
   const selectedCount =
     selectedLocks.length
     + selectedCards.length
     + (personActive ? 1 : 0)
-    + (poseAvailable && (options.pose ?? 'C1') !== 'C1' ? 1 : 0)
-    + ((options.clothing ?? 'B1') === 'B1' ? 0 : 1)
-    + ((options.redraw ?? 'D2') === 'D2' ? 0 : 1)
-    + (options.nsfw === '' || options.nsfw === undefined ? 0 : 1)
+    + (poseAvailable && poseOf(options) !== defaultOf('pose') ? 1 : 0)
+    + (clothingOf(options) !== defaultOf('clothing') ? 1 : 0)
+    + (redrawOf(options) !== defaultOf('redraw') ? 1 : 0)
+    + (nsfwOf(options) !== defaultOf('nsfw') ? 1 : 0)
 
   const copyPrompt = useCallback(async () => {
     if (currentText === '') return
@@ -762,7 +768,7 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
             >
               {run.kind === 'done' && run.type !== ''
                 ? run.type
-                : DIALECTS.find((item) => item.id === (options.dialect ?? 'gpt'))?.label}
+                : DIALECTS.find((item) => item.id === dialectOf(options))?.label}
             </span>
             <span style={{ marginLeft: 'auto' }}>{image === '' ? '等待图片' : '就绪'}</span>
           </div>
@@ -888,7 +894,7 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
                 key={mode.id}
                 type="button"
                 title={mode.hint}
-                className={`${styles.ck} ${(options.person ?? 'none') === mode.id ? styles.ckOn : ''}`}
+                className={`${styles.ck} ${personOf(options) === mode.id ? styles.ckOn : ''}`}
                 onClick={() => setOpt('person', mode.id)}
               >
                 <i />{mode.label}
@@ -904,7 +910,7 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
                 key={mode.id}
                 type="button"
                 title={mode.hint}
-                className={`${styles.ck} ${(options.clothing ?? 'B1') === mode.id ? styles.ckOn : ''}`}
+                className={`${styles.ck} ${clothingOf(options) === mode.id ? styles.ckOn : ''}`}
                 onClick={() => setOpt('clothing', mode.id)}
               >
                 <i />{mode.label}
@@ -938,7 +944,7 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
                 type="button"
                 disabled={!poseAvailable}
                 title={poseAvailable ? mode.hint : '姿态档只在 A2 换脸+身材 时可选；A3 的姿态已固定为「取自参考图」'}
-                className={`${styles.ck} ${poseAvailable && (options.pose ?? 'C1') === mode.id ? styles.ckOn : ''}`}
+                className={`${styles.ck} ${poseAvailable && poseOf(options) === mode.id ? styles.ckOn : ''}`}
                 onClick={() => setOpt('pose', mode.id)}
               >
                 <i />{mode.label}
@@ -950,7 +956,7 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
                 key={mode.id}
                 type="button"
                 title={mode.hint}
-                className={`${styles.ck} ${(options.redraw ?? 'D2') === mode.id ? styles.ckOn : ''}`}
+                className={`${styles.ck} ${redrawOf(options) === mode.id ? styles.ckOn : ''}`}
                 onClick={() => setOpt('redraw', mode.id)}
               >
                 {mode.label}
@@ -977,7 +983,7 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
 
           {/*
             高级（老板 2026-11-16 拍板：锁脸强度 + 锁定维度收进来，默认收起）。
-            收起时右侧常驻一句现状（`锁脸 中 · 锁 4 项`），所以不展开也知道有没有动过。
+            收起时右侧常驻一句现状（`锁脸 强 · 锁 6 项`），所以不展开也知道有没有动过。
           */}
           <div className={styles.advRow} data-act="advanced">
             <button
@@ -1009,7 +1015,7 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
                     type="button"
                     disabled={!personActive}
                     title={personActive ? strength.hint : '锁脸强度只在「换人」时生效：先选 A1/A2/A3'}
-                    className={`${styles.ck} ${personActive && (options.lockStrength ?? 'medium') === strength.id ? styles.ckOn : ''}`}
+                    className={`${styles.ck} ${personActive && lockStrengthOf(options) === strength.id ? styles.ckOn : ''}`}
                     onClick={() => setOpt('lockStrength', strength.id)}
                   >
                     {strength.label}
@@ -1078,7 +1084,7 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
               <button
                 key={tier.id === '' ? 'none' : tier.id}
                 type="button"
-                className={`${styles.ck} ${(options.nsfw ?? '') === tier.id ? styles.ckOn : ''}`}
+                className={`${styles.ck} ${nsfwOf(options) === tier.id ? styles.ckOn : ''}`}
                 onClick={() => setOpt('nsfw', tier.id)}
               >
                 {tier.label}
@@ -1087,7 +1093,7 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
             <span className={styles.cl} style={{ marginLeft: 8 }}>方言</span>
             <span className={styles.sel}>
               <select
-                value={options.dialect ?? 'gpt'}
+                value={dialectOf(options)}
                 onChange={(event) => setOpt('dialect', event.target.value as ReverseOptions['dialect'])}
               >
                 {DIALECTS.map((dialect) => (
@@ -1130,7 +1136,7 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
           <span className={styles.label}>提示词</span>
           {run.kind === 'done' && (
             <span className={styles.hintText}>
-              {DIALECTS.find((item) => item.id === (options.dialect ?? 'gpt'))?.label} 写法
+              {DIALECTS.find((item) => item.id === dialectOf(options))?.label} 写法
             </span>
           )}
           <span style={{ marginLeft: 'auto' }} />

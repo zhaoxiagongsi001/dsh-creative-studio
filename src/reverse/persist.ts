@@ -31,7 +31,25 @@
  *      只是下次挂载恢复不回来。只在控制台留一条 warn。
  */
 import type { ReferenceSlotPlan, ReverseOptions } from '../client/types.ts'
-import { LOCK_DIMENSIONS, PERSON_IDS, CLOTHING_IDS, POSE_IDS, REDRAW_IDS, LOCK_STRENGTH_IDS, NSFW_IDS, DIALECT_IDS } from './spec.ts'
+import {
+  DEFAULT_LOCK_DIMENSIONS,
+  LOCK_DIMENSIONS,
+  PERSON_IDS,
+  CLOTHING_IDS,
+  POSE_IDS,
+  REDRAW_IDS,
+  LOCK_STRENGTH_IDS,
+  NSFW_IDS,
+  DIALECT_IDS,
+  defaultOf,
+  personOf,
+  clothingOf,
+  poseOf,
+  redrawOf,
+  lockStrengthOf,
+  nsfwOf,
+  dialectOf,
+} from './spec.ts'
 
 /**
  * 六个锁定维度（顺序即界面顺序）。
@@ -42,8 +60,13 @@ import { LOCK_DIMENSIONS, PERSON_IDS, CLOTHING_IDS, POSE_IDS, REDRAW_IDS, LOCK_S
  */
 export { LOCK_DIMENSIONS }
 
-/** 默认勾选的锁定维度（与旧插件一致）。 */
-export const DEFAULT_LOCKS: readonly string[] = ['构图', '光线', '姿态', '色调']
+/**
+ * 默认勾选的锁定维度。
+ *
+ * **值来自 `spec.ts` 的 `DEFAULT_LOCK_DIMENSIONS`**（2026-11-18）：以前这里另抄一份
+ * 四维数组，「默认全锁」这类改动要改两处、漏一处就出现「界面说锁了 6 项、提示词只锁 4 项」。
+ */
+export const DEFAULT_LOCKS: readonly string[] = DEFAULT_LOCK_DIMENSIONS
 
 /** 参数 + 正文 + 尺寸那条键。 */
 export const REVERSE_STATE_KEY = 'dsh-creative.reverse.state.v1'
@@ -52,8 +75,15 @@ export const REVERSE_IMAGE_KEY = 'dsh-creative.reverse.image.v1'
 /** 上次停在哪一模式（图→词 / 词→图）。 */
 export const STUDIO_MODE_KEY = 'dsh-creative.studio.mode.v1'
 
-/** 快照格式版本，供将来迁移用。 */
-export const REVERSE_SNAPSHOT_VERSION = 1
+/**
+ * 快照格式版本，供迁移用。
+ *
+ * `2`（2026-11-18）：默认参数从「不换人 / 锁脸中 / 锁 4 项 / 重绘平衡」改成
+ * 「只换脸 / 锁脸强 / 锁 6 项 / 重绘保守」。老板要求「打开面板就是这套」，
+ * 所以旧存档里的参数**一次性丢弃重置**（正文、源图、结果照常保留）——
+ * 否则用户看到的还是上次手动选的那套，默认值改了等于没改。
+ */
+export const REVERSE_SNAPSHOT_VERSION = 2
 
 /** 正文长度上限（与 `draft-store.ts` 的 `MAX_DRAFT_PROMPT` 同口径）。 */
 export const MAX_SNAPSHOT_TEXT = 20000
@@ -231,16 +261,17 @@ function sourceOf(value: unknown): SnapshotSource {
  */
 export function defaultReverseOptions(): ReverseOptions {
   return {
-    person: 'none',
-    clothing: 'B1',
-    pose: 'C1',
-    redraw: 'D2',
-    lockStrength: 'medium',
+    // 每个字段都从 spec 的 defaultId 取 —— 默认值的**唯一**来源。
+    person: defaultOf('person') as ReverseOptions['person'],
+    clothing: defaultOf('clothing') as ReverseOptions['clothing'],
+    pose: defaultOf('pose') as ReverseOptions['pose'],
+    redraw: defaultOf('redraw') as ReverseOptions['redraw'],
+    lockStrength: defaultOf('lockStrength') as ReverseOptions['lockStrength'],
     ageText: '',
-    locks: [...DEFAULT_LOCKS],
+    locks: [...DEFAULT_LOCK_DIMENSIONS],
     cards: [],
-    nsfw: '',
-    dialect: 'gpt',
+    nsfw: defaultOf('nsfw') as ReverseOptions['nsfw'],
+    dialect: defaultOf('dialect') as ReverseOptions['dialect'],
     extra: '',
   }
 }
@@ -287,19 +318,20 @@ export function coerceReverseOptions(raw: unknown): ReverseOptions {
   return {
     // 枚举白名单来自 `spec.ts`（档位单一事实源），不再手抄一份 —— 手抄那份一旦漂移，
     // 表现是「界面能选、存档却被收敛回默认」，而且没有任何断言知道它漂了。
-    person: oneOf(source.person, PERSON_IDS, base.person ?? 'none'),
-    clothing: oneOf(source.clothing, CLOTHING_IDS, base.clothing ?? 'B1'),
+    // 兜底值也从 `spec.ts` 取（`personOf(base)` 等），默认值只写在 spec 一处。
+    person: oneOf(source.person, PERSON_IDS, personOf(base)),
+    clothing: oneOf(source.clothing, CLOTHING_IDS, clothingOf(base)),
     clothingText: textOf(source.clothingText, MAX_SNAPSHOT_OPTION_TEXT),
-    pose: oneOf(source.pose, POSE_IDS, base.pose ?? 'C1'),
+    pose: oneOf(source.pose, POSE_IDS, poseOf(base)),
     poseText: textOf(source.poseText, MAX_SNAPSHOT_OPTION_TEXT),
-    redraw: oneOf(source.redraw, REDRAW_IDS, base.redraw ?? 'D2'),
-    lockStrength: oneOf(source.lockStrength, LOCK_STRENGTH_IDS, base.lockStrength ?? 'medium'),
+    redraw: oneOf(source.redraw, REDRAW_IDS, redrawOf(base)),
+    lockStrength: oneOf(source.lockStrength, LOCK_STRENGTH_IDS, lockStrengthOf(base)),
     // 年龄口径是「成年」这类短词，不是自由文本。
     ageText: textOf(source.ageText, 40),
     locks,
     cards: coerceCards(source.cards),
-    nsfw: oneOf(source.nsfw, NSFW_IDS, ''),
-    dialect: oneOf(source.dialect, DIALECT_IDS, 'gpt'),
+    nsfw: oneOf(source.nsfw, NSFW_IDS, nsfwOf(base)),
+    dialect: oneOf(source.dialect, DIALECT_IDS, dialectOf(base)),
     extra: textOf(source.extra, MAX_SNAPSHOT_OPTION_TEXT),
   }
 }
@@ -400,9 +432,16 @@ function coercePendingCards(raw: unknown): string[] {
 export function coerceReverseSnapshot(raw: unknown): ReverseSnapshot | undefined {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined
   const source = raw as Record<string, unknown>
+  /**
+   * 版本迁移（见 {@link REVERSE_SNAPSHOT_VERSION} 的注释）。
+   *
+   * 只重置**参数**：正文、结果、尺寸、中断态、待消费卡片都照常恢复 ——
+   * 默认值换了而正文丢了，等于每次升级都把用户刚反推出来的东西清空。
+   */
+  const stale = source.version !== REVERSE_SNAPSHOT_VERSION
   return {
     version: REVERSE_SNAPSHOT_VERSION,
-    options: coerceReverseOptions(source.options),
+    options: stale ? defaultReverseOptions() : coerceReverseOptions(source.options),
     result: coerceResult(source.result),
     meta: coerceMeta(source.meta),
     hasImage: boolOf(source.hasImage, false),

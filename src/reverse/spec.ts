@@ -193,7 +193,8 @@ export const SPEC_GROUPS: readonly SpecGroup[] = [
     group: 'person',
     title: '换人',
     summary: '四选一互斥，选 A2 就包含 A1 的全部动作；改第 1 段主体 + 第 6 段身份锁。',
-    defaultId: 'none',
+    // 老板 2026-11-18 拍板：默认档「只换脸」——打开面板就是「贴一张人物图、只换脸、其余照原图」。
+    defaultId: 'A1',
     advanced: false,
   },
   {
@@ -214,20 +215,22 @@ export const SPEC_GROUPS: readonly SpecGroup[] = [
     group: 'redraw',
     title: '重绘',
     summary: '改第 6 段，决定背景、道具、细节能改多少。',
-    defaultId: 'D2',
+    // 老板 2026-11-18 拍板：默认「保守」——换脸场景下背景/道具不该被顺手重画。
+    defaultId: 'D1',
     advanced: false,
   },
   {
     group: 'lockStrength',
     title: '锁脸',
     summary: '只对换人生效，改的是 1.1 段首那句锁脸话的措辞强度。',
-    defaultId: 'medium',
+    // 老板 2026-11-18 拍板：默认「强」——只换脸时脸是最怕跑形的一项，默认就往死里锁。
+    defaultId: 'strong',
     advanced: true,
   },
   {
     group: 'locks',
     title: '锁定',
-    summary: '勾上的写进第 6 段「必须保留」，没勾的允许偏离。默认只锁构图/光线/姿态/色调 4 项。',
+    summary: '勾上的写进第 6 段「必须保留」，没勾的允许偏离。默认锁全部 6 项（只换脸时其余一律照原图）。',
     defaultId: '',
     advanced: true,
   },
@@ -561,6 +564,14 @@ const LOCK_STRENGTH_OPTIONS: readonly SpecOption[] = [
  */
 export const LOCK_DIMENSIONS: readonly string[] = ['构图', '光线', '服装', '姿态', '背景', '色调']
 
+/**
+ * 默认勾选的锁定维度（2026-11-18 老板拍板：默认全锁）。
+ *
+ * **默认值的唯一来源就在这里** —— 以前 `persist.ts` 另抄一份 `DEFAULT_LOCKS` 数组，
+ * 与这里的六个维度靠人肉对齐；改默认值时一处漏改，表现是「界面说锁了、提示词没锁」。
+ */
+export const DEFAULT_LOCK_DIMENSIONS: readonly string[] = [...LOCK_DIMENSIONS]
+
 /** 锁定维度的「必须保留」措辞（第 6 段文案的原料）。 */
 const LOCK_DETAIL: Record<string, string> = {
   构图: '取景、位置与裁切与原图一致',
@@ -833,6 +844,47 @@ export function defaultOf(group: GroupId): string {
   return SPEC_GROUPS.find((item) => item.group === group)?.defaultId ?? ''
 }
 
+/* ============================================================ 取当前档位（缺省即默认）
+
+   界面、渲染、说明三处都要把「用户没选」当成默认档来处理。以前这三处各自手写
+   `?? 'none'` / `?? 'B1'` / `?? 'D2'` / `?? 'medium'` —— 默认值一改就要挨个翻文件，
+   漏一处就变成「界面显示 A1、提示词按不换人写」。现在全部从这里取。 */
+
+/** 当前换人档（缺省 = 默认档）。 */
+export function personOf(options: ReverseOptions): PersonMode {
+  return (options.person ?? defaultOf('person')) as PersonMode
+}
+
+/** 当前服装档（缺省 = 默认档）。 */
+export function clothingOf(options: ReverseOptions): ClothingMode {
+  return (options.clothing ?? defaultOf('clothing')) as ClothingMode
+}
+
+/** 当前姿态档（缺省 = 默认档）。 */
+export function poseOf(options: ReverseOptions): PoseMode {
+  return (options.pose ?? defaultOf('pose')) as PoseMode
+}
+
+/** 当前重绘档（缺省 = 默认档）。 */
+export function redrawOf(options: ReverseOptions): RedrawMode {
+  return (options.redraw ?? defaultOf('redraw')) as RedrawMode
+}
+
+/** 当前锁脸强度（缺省 = 默认档）。 */
+export function lockStrengthOf(options: ReverseOptions): LockStrength {
+  return (options.lockStrength ?? defaultOf('lockStrength')) as LockStrength
+}
+
+/** 当前方言（缺省 = 默认档）。 */
+export function dialectOf(options: ReverseOptions): Dialect {
+  return (options.dialect ?? defaultOf('dialect')) as Dialect
+}
+
+/** 当前 NSFW 档（缺省 = 默认档，默认即「不处理」= 空串）。 */
+export function nsfwOf(options: ReverseOptions): NsfwTier {
+  return (options.nsfw ?? defaultOf('nsfw')) as NsfwTier
+}
+
 /* ============================================================ 枚举（给持久化白名单用）
 
    持久化层要按白名单收敛「手改过的存档」，那份白名单以前是手抄的枚举数组 ——
@@ -858,15 +910,15 @@ export const DIALECT_IDS: Dialect[] = idsOf<Dialect>('dialect')
  * 重构前这两处各写一份，改一处必漏两处。
  */
 export function poseFollowsReference(options: ReverseOptions): boolean {
-  const person = options.person ?? 'none'
+  const person = personOf(options)
   if (person === 'A3') return true
-  if (person === 'A2') return (options.pose ?? 'C1') === 'C2'
+  if (person === 'A2') return poseOf(options) === 'C2'
   return false
 }
 
 /** 姿态档是否可选（仅 A2；A3 的姿态由档位自带，不显示 C 组）。 */
 export function poseSelectable(options: ReverseOptions): boolean {
-  return (options.person ?? 'none') === 'A2'
+  return personOf(options) === 'A2'
 }
 
 /** B3 自填的最小校验：「款式/颜色/面料/领型/下摆」至少提到两项且 ≥10 字。 */
@@ -902,7 +954,7 @@ export function requirementMet(requirement: string, options: ReverseOptions): bo
   if (notEqual !== null) {
     const [, key, value] = notEqual
     const actual = (options as Record<string, unknown>)[key]
-    const fallback = key === 'person' ? 'none' : ''
+    const fallback = key === 'person' ? defaultOf('person') : ''
     return (actual === undefined || actual === '' ? fallback : actual) !== value
   }
   const value = (options as Record<string, unknown>)[requirement]

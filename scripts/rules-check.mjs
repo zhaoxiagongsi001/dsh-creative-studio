@@ -215,7 +215,8 @@ contains(d1, '允许的改动仅限面部区域', 'D1：保守措辞')
 const d3 = build({ person: 'A1', redraw: 'D3' })
 contains(d3, '追求同一组拍摄条件下的另一张成片', 'D3：激进措辞')
 const d2Default = build({ person: 'A1' })
-contains(d2Default, '允许对背景细节、道具摆放、布料褶皱作自然重绘', 'D2：未指定时默认平衡')
+// 2026-11-18 老板拍板：默认重绘从「平衡」改成「保守」。
+contains(d2Default, '允许的改动仅限面部区域', 'D1：未指定时默认保守')
 
 console.log('\n—— L2 锁定 / 卡片 / 追加 ——')
 const withCards = build({
@@ -643,7 +644,7 @@ const pinned = mod.activeNotes(
   [{ key: 'refs:plan', label: '参考图 1 张', where: '第 1 段', change: '生图需贴 1 张参考图：1 面部', effect: '按标签贴图' }],
 )
 check('常驻条：参考图分工排第一行', pinned[0]?.key === 'refs:plan', JSON.stringify(pinned.map((note) => note.key)))
-const plain = mod.activeNotes({ person: 'none', clothing: 'B1' }, mod.LOCK_DIMENSIONS, ['构图', '光线', '姿态', '色调'])
+const plain = mod.activeNotes({ person: 'A1' }, mod.LOCK_DIMENSIONS, ['构图', '光线', '服装', '姿态', '背景', '色调'])
 check('常驻条：全默认时给一条合成说明（不会空着）', plain.length === 1 && plain[0].key === 'default', JSON.stringify(plain))
 
 // ============================================================ 十二、技能：可配置 / 可裁 / 状态可见

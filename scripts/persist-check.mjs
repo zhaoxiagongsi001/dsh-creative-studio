@@ -44,21 +44,22 @@ function equals(name, actual, expected) {
 
 console.log('\n[默认值]')
 const base = defaultReverseOptions()
-equals('默认不换人', base.person, 'none')
+equals('默认只换脸（2026-11-18）', base.person, 'A1')
 equals('默认服装 B1', base.clothing, 'B1')
 equals('默认姿态 C1', base.pose, 'C1')
-equals('默认重绘 D2', base.redraw, 'D2')
+equals('默认重绘 D1 保守（2026-11-18）', base.redraw, 'D1')
 equals('默认方言 gpt', base.dialect, 'gpt')
 equals('默认不处理 NSFW', base.nsfw, '')
-equals('默认锁定四个维度', base.locks, ['构图', '光线', '姿态', '色调'])
+equals('默认锁全部六个维度（2026-11-18）', base.locks, ['构图', '光线', '服装', '姿态', '背景', '色调']);
+equals('默认锁脸强度 强（2026-11-18）', base.lockStrength, 'strong')
 check('默认参数是独立对象（可安全改写）', defaultReverseOptions().locks !== base.locks)
 
 // ============================================================ 参数收敛
 
 console.log('\n[参数收敛：坏值不炸]')
-equals('person 非法值退回 none', coerceReverseOptions({ person: 'A9' }).person, 'none')
+equals('person 非法值退回默认 A1', coerceReverseOptions({ person: 'A9' }).person, 'A1')
 equals('clothing 非法值退回 B1', coerceReverseOptions({ clothing: 'B7' }).clothing, 'B1')
-equals('lockStrength 非法值退回 medium', coerceReverseOptions({ lockStrength: '超强' }).lockStrength, 'medium')
+equals('lockStrength 非法值退回默认 strong', coerceReverseOptions({ lockStrength: '超强' }).lockStrength, 'strong')
 equals('dialect 非法值退回 gpt', coerceReverseOptions({ dialect: 'openai' }).dialect, 'gpt')
 equals('nsfw 非法值退回空串', coerceReverseOptions({ nsfw: 'L9' }).nsfw, '')
 equals('locks 过滤非法维度', coerceReverseOptions({ locks: ['构图', '心情', '光线'] }).locks, ['构图', '光线'])
@@ -80,7 +81,7 @@ equals(
   coerceReverseOptions({ cards: [{ name: ' 暖阳胶感 ', why: 'w', fragment: 'f' }] }).cards,
   [{ name: '暖阳胶感', why: 'w', fragment: 'f' }],
 )
-equals('原始值是 null 也能收敛', coerceReverseOptions(null).person, 'none')
+equals('原始值是 null 也能收敛', coerceReverseOptions(null).person, 'A1')
 
 // ============================================================ 快照收敛
 
@@ -88,7 +89,7 @@ console.log('\n[快照收敛]')
 check('非对象返回 undefined（按没有存档处理）', coerceReverseSnapshot('nonsense') === undefined)
 check('数组返回 undefined', coerceReverseSnapshot([]) === undefined)
 equals('空对象的版本号被写回', coerceReverseSnapshot({}).version, REVERSE_SNAPSHOT_VERSION)
-equals('空对象给默认参数', coerceReverseSnapshot({}).options.person, 'none')
+equals('空对象给默认参数', coerceReverseSnapshot({}).options.person, 'A1')
 check('空对象没有结果', coerceReverseSnapshot({}).result === null)
 equals('正文为空的 result 当作没有', coerceReverseSnapshot({ result: { text: '   ' } }).result, null)
 equals(
@@ -185,20 +186,27 @@ equals('模式能读回来', persist.loadStudioMode(), 'image')
 // 手改坏 JSON：不能抛，按「没有存档」处理
 store.set(REVERSE_STATE_KEY, '{ 这不是 JSON')
 const broken = persist.loadReverseSnapshot()
-equals('坏 JSON 退回默认参数', broken.options.person, 'none')
+equals('坏 JSON 退回默认参数', broken.options.person, 'A1')
 check('坏 JSON 没有结果', broken.result === null)
 
-// 老版本存档（只认识一部分字段）
-store.set(REVERSE_STATE_KEY, JSON.stringify({ options: { person: 'A3' }, result: null }))
+// 老版本存档（版本号 1，只认识一部分字段）：2026-11-18 改默认值时约定
+// **参数一次性重置为新默认**，但正文 / 结果 / 尺寸必须留住（升级不该顺手清掉刚反推的东西）。
+store.set(REVERSE_STATE_KEY, JSON.stringify({
+  version: 1,
+  options: { person: 'A3', clothing: 'B2', locks: ['构图'] },
+  result: { text: '# 0 - 任务目标\n老正文', chars: 12, type: '', typeSource: 'none', cardsSource: 'none', provider: '', model: '', elapsedMs: 1, warnings: [] },
+}))
 const legacy = persist.loadReverseSnapshot()
-equals('老存档保住认识的字段', legacy.options.person, 'A3')
-equals('老存档缺的字段用默认补齐', legacy.options.clothing, 'B1')
+equals('版本 1 存档：参数重置为新默认', legacy.options.person, 'A1')
+equals('版本 1 存档：服装也回到默认 B1', legacy.options.clothing, 'B1')
+equals('版本 1 存档：锁定回到默认六项', legacy.options.locks, ['构图', '光线', '服装', '姿态', '背景', '色调'])
+equals('版本 1 存档：正文照样保住', legacy.result.text.startsWith('# 0 - 任务目标'), true)
 
 // 存储被禁用（隐私模式）
 const saved = globalThis.localStorage
 delete globalThis.localStorage
 const disabled = persist.loadReverseSnapshot()
-equals('没有 localStorage 时返回默认值', disabled.options.person, 'none')
+equals('没有 localStorage 时返回默认值', disabled.options.person, 'A1')
 check('没有 localStorage 时写返回 false', persist.saveReverseSnapshot({
   version: REVERSE_SNAPSHOT_VERSION,
   options: defaultReverseOptions(),

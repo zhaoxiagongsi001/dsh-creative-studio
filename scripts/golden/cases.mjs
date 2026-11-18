@@ -22,8 +22,8 @@
  * 方言 Qwen 不入快照，改由 `rules-check` 的字面断言覆盖（见 dialect 段）。
  */
 
-/** 默认锁定维度，与 `persist.ts` 的 `DEFAULT_LOCKS` 一致。 */
-const DEFAULT_LOCKS = ['构图', '光线', '姿态', '色调']
+/** 默认锁定维度，与 `persist.ts` 的 `DEFAULT_LOCKS` 一致（2026-11-18 起默认全锁 6 项）。 */
+const DEFAULT_LOCKS = ['构图', '光线', '服装', '姿态', '背景', '色调']
 
 /** 一组固定参数。 */
 function base(overrides = {}) {
@@ -31,8 +31,8 @@ function base(overrides = {}) {
     person: 'none',
     clothing: 'B1',
     pose: 'C1',
-    redraw: 'D2',
-    lockStrength: 'medium',
+    redraw: 'D1',
+    lockStrength: 'strong',
     locks: [...DEFAULT_LOCKS],
     nsfw: '',
     dialect: 'gpt',
@@ -42,6 +42,11 @@ function base(overrides = {}) {
 
 /** 12 组快照用例（`name` 即快照文件名，顺序即执行顺序）。 */
 export const CASES = [
+  {
+    name: '00-default',
+    note: '面板默认档（2026-11-18）：只换脸 + 服装原图 + 重绘保守 + 锁脸强 + 全锁 6 项',
+    options: base({ person: 'A1' }),
+  },
   {
     name: '01-none-b1-gpt',
     note: '复刻基线：不换人 + 服装原图，提示词不该出现「参考图 N」',

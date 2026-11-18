@@ -15,6 +15,7 @@
 import {
   SPEC_GROUPS,
   optionsOf,
+  lockStrengthOf,
   type GroupId,
   type ReverseOptions,
   type SpecOption,
@@ -52,7 +53,7 @@ export const BASIC_GROUPS: readonly UiGroup[] = UI_GROUPS.filter((group) => !gro
  * 收进「高级」的行。
  *
  * 老板 2026-11-16 拍板：**锁脸强度 + 锁定维度**收起来。理由：这两组不是每次都要动 ——
- * 锁脸默认「中」够用，锁定默认锁 4 项够用；摆在首屏只是让参数区更高。
+ * 锁脸默认「强」、锁定默认全锁 6 项（2026-11-18 改）；摆在首屏只是让参数区更高。
  */
 export const ADVANCED_GROUPS: readonly UiGroup[] = UI_GROUPS.filter((group) => group.advanced)
 
@@ -65,13 +66,13 @@ export function uiGroup(group: GroupId): UiGroup | undefined {
  * 「高级」折叠行上的摘要（收起时也要让人知道里面是什么状态）。
  *
  * 不收起来就看不见参数，收起来又完全看不见——所以折叠行右侧始终显示一句现状：
- * `锁脸 中 · 锁 4 项`。用户不展开也能判断「默认没被动过」还是「我之前改过」。
+ * `锁脸 强 · 锁 6 项`。用户不展开也能判断「默认没被动过」还是「我之前改过」。
  *
  * @param options - 当前勾选。
  * @returns 一行摘要（永不为空）。
  */
 export function advancedSummary(options: ReverseOptions): string {
-  const lockStrength = options.lockStrength ?? 'medium'
+  const lockStrength = lockStrengthOf(options)
   const strengthLabel = optionsOf('lockStrength').find((option) => option.id === lockStrength)?.label ?? '中'
   const locks = options.locks ?? []
   const lockText = locks.length === 0 ? '不锁' : `锁 ${locks.length} 项（${locks.join('/')}）`

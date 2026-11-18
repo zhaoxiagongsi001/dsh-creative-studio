@@ -196,9 +196,9 @@ checkContains(panel, 'D2 平衡', '参数带：重绘 D2 档')
 checkNotContains(panel, '生图时带原图', '参数带不再有「生图时带原图」开关（2026-11-08 删除）')
 checkContains(panel, '锁定', '参数带有锁定组')
 checkContains(panel, 'NSFW', '参数带有 NSFW 组')
-// 换人没开时不显示锁脸强度（默认不换人 → 该组隐藏）
+// 2026-11-18 起默认是 A1 只换脸，但锁脸强度收在「高级」里、默认收起 → 首帧不渲染该行。
 // 用标签元素形式判定（'锁脸' 三个字也会出现在 D3 的提示文案里，不能直接查字符串）
-checkNotContains(panel, '>锁脸<', '不换人时不显示锁脸强度组')
+checkNotContains(panel, '>锁脸<', '高级收起时锁脸强度组不渲染')
 checkContains(panel, '提示词', '提示词区标题存在（单版，已按老板要求下线三版 tab）')
 checkNotContains(panel, '精简版', '不再出现三版 tab 的「精简版」（2026-11-07 下线）')
 checkContains(panel, '还没有提示词', '未反推时提示词区为空态')
@@ -426,7 +426,9 @@ check(
 )
 checkContains(reversePane, '全部档位说明', '参数说明：有「全部档位说明」入口')
 checkContains(reversePane, '收起', '参数说明：有「收起」（可以给提示词让高度）')
-checkContains(reversePane, '全默认', '参数说明：默认态有一行「全默认」说明，不会空着')
+// 2026-11-18 起默认档是「只换脸」→ 生图要贴 1 张面部图，常驻条第一行应当是这张图的分工，
+// 而不是「全默认」那句合成说明（合成说明只在没有任何偏离项、也没有参考图时兜底）。
+checkContains(reversePane, '生图需贴 1 张参考图：1 面部', '参数说明：默认态先说参考图要贴几张（只换脸 → 1 张面部）')
 
 // 纯函数：六段解析（模型按格式输出 → 结构化；不按格式 → 原样兜底）
 const six = [
@@ -459,7 +461,7 @@ check('aspectOf：16:9', clientExports.aspectOf(1920, 1080) === '16:9')
 check('aspectOf：非法尺寸回退', clientExports.aspectOf(0, 0) === '—')
 
 // 锁定维度默认值与旧插件一致（老板没提过要改）
-check('默认锁 4 个维度', clientExports.DEFAULT_LOCKS.length === 4, clientExports.DEFAULT_LOCKS.join('、'))
+check('默认锁 6 个维度（2026-11-18 改默认全锁）', clientExports.DEFAULT_LOCKS.length === 6, clientExports.DEFAULT_LOCKS.join('、'))
 check('六维定义齐全', clientExports.LOCK_DIMENSIONS.length === 6)
 
 // ------------------------------------------------------------------ 批二：高级折叠（需求 §6.1 / Q4A）
@@ -468,7 +470,7 @@ check('六维定义齐全', clientExports.LOCK_DIMENSIONS.length === 6)
 // 断言两件事：折叠行在、收起时里面那两行真的不渲染（不是 display:none 藏起来）。
 checkContains(reversePane, 'data-act="advanced"', '反推：有「高级」折叠行')
 checkContains(reversePane, '高级', '反推：折叠行文字')
-checkContains(reversePane, '锁脸 中 · 锁 4 项', '反推：收起时也显示现状摘要')
+checkContains(reversePane, '锁脸 强 · 锁 6 项', '反推：收起时也显示现状摘要')
 checkNotContains(reversePane, 'data-act="advanced-body"', '反推：高级默认收起（内部行不渲染）')
 checkContains(reversePane, '>NSFW<', '反推：NSFW 仍在首屏')
 checkNotContains(reversePane, '服饰图', '反推：不再有「服饰图」上传槽（2026-11-16 删除）')

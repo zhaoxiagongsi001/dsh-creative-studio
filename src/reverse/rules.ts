@@ -16,8 +16,14 @@
  * 先锁脸再降档同理。这条注释是从旧实现搬过来的，别删。
  */
 import {
+  clothingOf,
+  dialectOf,
+  lockStrengthOf,
+  nsfwOf,
   optionsOf,
+  personOf,
   poseFollowsReference,
+  redrawOf,
   specOption,
   type ReverseOptions,
 } from './spec.ts'
@@ -142,7 +148,7 @@ function clothingLine(delta: Delta, context: SlotContext, options: ReverseOption
   const clothing = dimensionOf(delta, 'clothing')
   if (clothing === undefined) return ''
   if (clothing.mark === 'REPLACE') {
-    const option = specOption('clothing', options.clothing ?? 'B1')
+    const option = specOption('clothing', clothingOf(options))
     return fillSlots(option?.fragment ?? '', context)
   }
   if (clothing.mark === 'FREE') {
@@ -163,7 +169,7 @@ function clothingLine(delta: Delta, context: SlotContext, options: ReverseOption
  * @returns 空串 = 这一档不写姿态句（不换人 / A1，姿态由 A 组口径覆盖）。
  */
 function poseLine(delta: Delta, context: SlotContext, options: ReverseOptions): string {
-  const person = options.person ?? 'none'
+  const person = personOf(options)
   if (person === 'none' || person === 'A1') return ''
   const pose = dimensionOf(delta, 'pose')
   if (pose === undefined) return ''
@@ -196,7 +202,7 @@ function poseLine(delta: Delta, context: SlotContext, options: ReverseOptions): 
    ——等于随机丢掉一个约束。 */
 
 function identityConstraints(delta: Delta, context: SlotContext, options: ReverseOptions): string[] {
-  const tier = options.person ?? 'none'
+  const tier = personOf(options)
   const clothing = dimensionOf(delta, 'clothing')
   const clothingReplaced = clothing !== undefined && clothing.mark !== 'KEEP'
   const pose = dimensionOf(delta, 'pose')
@@ -285,14 +291,14 @@ function extraBlock(context: SlotContext, options: ReverseOptions): string {
 
 /** NSFW 块（先降档）。 */
 function nsfwBlock(options: ReverseOptions): string {
-  const tier = options.nsfw ?? ''
+  const tier = nsfwOf(options)
   if (tier === '') return ''
   return specOption('nsfw', tier)?.fragment ?? ''
 }
 
 /** 方言块（后定文体）。 */
 function dialectBlock(options: ReverseOptions): string {
-  const dialect = options.dialect ?? 'gpt'
+  const dialect = dialectOf(options)
   const option = specOption('dialect', dialect) ?? specOption('dialect', 'gpt')
   return option?.fragment ?? ''
 }
@@ -309,7 +315,7 @@ function dialectBlock(options: ReverseOptions): string {
  */
 export function renderL2(delta: Delta, options: ReverseOptions): string {
   const context = slotContextOf(delta, options)
-  const person = options.person ?? 'none'
+  const person = personOf(options)
   const lines: string[] = []
 
   /* ---- 任务模式声明（复刻 / 替换） ---- */
@@ -324,7 +330,7 @@ export function renderL2(delta: Delta, options: ReverseOptions): string {
   }
 
   if (person !== 'none') {
-    const lockOption = specOption('lockStrength', options.lockStrength ?? 'medium')
+    const lockOption = specOption('lockStrength', lockStrengthOf(options))
     const strengthLabel = lockOption?.label ?? '中'
     lines.push(`1.1 段首句必须写（强度：${strengthLabel}）：${fillSlots(lockOption?.fragment ?? '', context)}`)
     const age = (options.ageText ?? '').trim() || '成年'
@@ -355,7 +361,7 @@ export function renderL2(delta: Delta, options: ReverseOptions): string {
     lines.push(`· 6.4 写一致性验收：${ACCEPTANCE}`)
   }
 
-  const redraw = specOption('redraw', options.redraw ?? 'D2')
+  const redraw = specOption('redraw', redrawOf(options))
   if (redraw !== undefined) lines.push(redraw.fragment)
 
   /* ---- 锁定（含自动撤下说明） ---- */

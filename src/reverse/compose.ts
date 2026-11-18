@@ -33,6 +33,7 @@ import {
 } from './layers.ts'
 import { renderL2 } from './rules.ts'
 import type { ReverseOptions } from './spec.ts'
+import { dialectOf } from './spec.ts'
 
 /** 一次拼装的产物（需求 §5.3）。 */
 export interface SystemBundle {
@@ -74,7 +75,7 @@ export async function composeSystem(options: ReverseOptions): Promise<SystemBund
     renderL3(delta),
     await renderL2b(),
     renderL4(skill),
-    renderL5(options.dialect ?? 'gpt'),
+    renderL5(dialectOf(options)),
   ]
 
   return {

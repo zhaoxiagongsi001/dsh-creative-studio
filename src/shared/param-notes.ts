@@ -17,7 +17,21 @@
  * **改哪段 → 提示词怎么变 → 看到什么效果**，一行能读完。
  * 句子里的「第 N 段」对应输出协议里的 `# N`。
  */
-import { SPEC_GROUPS, optionsOf, type GroupId, type ReverseOptions } from '../reverse/spec.ts'
+import {
+  SPEC_GROUPS,
+  optionsOf,
+  defaultOf,
+  dialectOf,
+  lockStrengthOf,
+  nsfwOf,
+  personOf,
+  clothingOf,
+  poseOf,
+  redrawOf,
+  specOption,
+  type GroupId,
+  type ReverseOptions,
+} from '../reverse/spec.ts'
 
 /** 参数分组（与参数带的行 + 建议/追加对应；`lock` 是界面叫法，spec 里叫 `lockStrength`）。 */
 export type ParamNoteGroupId =
@@ -150,8 +164,8 @@ const DEFAULT_NOTE: ActiveNote = {
   key: 'default',
   label: '全默认',
   where: '全部段',
-  change: '不换人、服装按原图、重绘平衡保骨架',
-  effect: '提示词基本照原图描述',
+  change: '只换脸（A1）、服装按原图、重绘保守、六项全锁',
+  effect: '提示词基本照原图描述，只把脸归给参考图',
 }
 
 /**
@@ -184,30 +198,41 @@ export function activeNotes(
     })
   }
 
-  const person = selection.person ?? 'none'
+  /**
+   * 常驻条判据统一成「偏离默认才占一行」。
+   *
+   * 2026-11-18 改默认（只换脸 / 锁脸强 / 锁 6 项 / 重绘保守）之后，这里必须跟着
+   * 和 `spec.ts` 的 `defaultOf()` 比 —— 以前比的是写死的 'none' / 'B1' / 'D2' / 'medium'，
+   * 默认值一改，首屏就会把「默认档」误报成「用户改过」，或者反过来把改动藏起来。
+   */
+  const person = personOf(selection)
+  if (person !== defaultOf('person')) push('person', person)
+
   if (person !== 'none') {
-    push('person', person)
-    // 锁脸默认是中强度，属于换人的附属信息，不单占一行（弹层里仍可查）；
-    // 只有改成「短 / 强」这种需要额外解释的档位才单独提醒。
-    const strength = selection.lockStrength ?? 'medium'
-    if (strength !== 'medium') push('lock', strength, `锁脸 ${strength === 'short' ? '短' : '强'}`)
+    // 锁脸强度是换人的附属信息，默认档不单占一行（弹层里仍可查）；
+    // 只有改成非默认的强度才单独提醒。
+    const strength = lockStrengthOf(selection)
+    if (strength !== defaultOf('lockStrength')) {
+      const label = specOption('lockStrength', strength)?.label ?? strength
+      push('lock', strength, `锁脸 ${label}`)
+    }
   }
 
-  const clothing = selection.clothing ?? 'B1'
-  if (clothing !== 'B1') push('clothing', clothing)
+  const clothing = clothingOf(selection)
+  if (clothing !== defaultOf('clothing')) push('clothing', clothing)
 
   /**
    * 姿态只有「A2 生效」这一种情况需要提示：A3 的姿态由档位自带（`A3` 那条说明已含），
    * C2 在 A3 下不显示（需求 FR-2.2）。旧实现还分「给没给姿态图」两态，已随附加图删除。
    */
-  const pose = selection.pose ?? 'C1'
-  if (person === 'A2' && pose !== 'C1') push('pose', pose)
+  const pose = poseOf(selection)
+  if (person === 'A2' && pose !== defaultOf('pose')) push('pose', pose)
 
-  const redraw = selection.redraw ?? 'D2'
-  if (redraw !== 'D2') push('redraw', redraw)
+  const redraw = redrawOf(selection)
+  if (redraw !== defaultOf('redraw')) push('redraw', redraw)
 
-  // 锁定：只提示「相对默认的变化」——默认就没锁的维度（服装/背景本来由 B/D 档管）
-  // 不算「被放开」，否则首屏会永远多出一条「未锁」，看着像漏配。
+  // 锁定：只提示「相对默认的变化」——默认就没锁的维度不算「被放开」，
+  // 否则首屏会永远多出一条「未锁」，看着像漏配。
   const locks = selection.locks ?? [...defaultLocks]
   const missing = defaultLocks.filter((dimension) => !locks.includes(dimension))
   const added = locks.filter((dimension) => !defaultLocks.includes(dimension) && lockDimensions.includes(dimension))
@@ -224,11 +249,11 @@ export function activeNotes(
     })
   }
 
-  const nsfw = selection.nsfw ?? ''
-  if (nsfw !== '') push('nsfw', nsfw)
+  const nsfw = nsfwOf(selection)
+  if (nsfw !== defaultOf('nsfw')) push('nsfw', nsfw)
 
-  const dialect = selection.dialect ?? 'gpt'
-  if (dialect !== 'gpt') push('dialect', dialect)
+  const dialect = dialectOf(selection)
+  if (dialect !== defaultOf('dialect')) push('dialect', dialect)
 
   const cards = selection.cardNames ?? []
   if (cards.length > 0) push('cards', '*', `建议卡 ${cards.length} 张`)

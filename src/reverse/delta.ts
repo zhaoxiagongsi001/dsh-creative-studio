@@ -27,7 +27,7 @@
  * 编号规则：**面部 → 服装 → 姿态**，只编启用项、连续编号。同一张人物图承担
  * 「脸 / 身形 / 姿态」三项时只占一个编号，不重复贴图。
  */
-import { poseFollowsReference, type DimensionId, type Mark, type ReverseOptions, type Source, type TaskMode } from './spec.ts'
+import { poseFollowsReference, personOf, clothingOf, poseOf, type DimensionId, type Mark, type ReverseOptions, type Source, type TaskMode } from './spec.ts'
 import { overridesFor, type OverrideEntry } from './skill-overrides.ts'
 
 /** 参考图角色（顺序即编号顺序，需求 §7.1）。 */
@@ -150,9 +150,9 @@ export function referenceHintText(delta: Delta): string {
  * @param options - 界面勾选项。
  */
 export function buildDelta(options: ReverseOptions): Delta {
-  const person = options.person ?? 'none'
-  const clothing = options.clothing ?? 'B1'
-  const poseMode = options.pose ?? 'C1'
+  const person = personOf(options)
+  const clothing = clothingOf(options)
+  const poseMode = poseOf(options)
   const poseFollows = poseFollowsReference(options)
   const bodyReplaced = person === 'A2' || person === 'A3'
 
