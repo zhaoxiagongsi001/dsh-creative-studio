@@ -158,6 +158,12 @@
   font-weight: 500;
 }
 
+/* 2026-11-21 批一 UI-01：底色走 alias（深色翻成 deepseek-800 #34415b），前景却是
+ * **静态** deepseek-600 #4868b2 —— 深色下前景不翻，只剩 1.90（浅色 4.57 合格）。
+ * 底色不动，深色把前景换成同一色阶的 300 #b7c8fe：对 #34415b 是 6.19，浅色像素不变。
+ * 不用 alias 的 state-business-primary 是因为它深色值 #7aaaff 只有 4.39，差一点不达标。 */
+body[data-ds-dark-theme] .ckOn { color: var(--dsw-static-deepseek-300); }
+
 .ckOn i {
   background: var(--dsw-alias-state-business-primary);
   border-color: var(--dsw-alias-state-business-primary);
@@ -336,6 +342,10 @@
   background: var(--dsw-alias-state-business-tertiary);
   color: var(--dsw-static-deepseek-600);
 }
+
+/* 2026-11-21 批一 UI-01：「已选 N」徽标与选中 chip 同源（alias 底 + 静态蓝前景），
+ * 深色下同样是 1.90 → 换成 deepseek-300 后 6.19，浅色保持 4.57。 */
+body[data-ds-dark-theme] .bandTop .cnt { color: var(--dsw-static-deepseek-300); }
 
 .bandTop .right1 { margin-left: auto; font-weight: 400; color: var(--dsw-alias-label-secondary); }
 

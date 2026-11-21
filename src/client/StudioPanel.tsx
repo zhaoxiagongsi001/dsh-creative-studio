@@ -17,7 +17,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import styles from './studio.module.css'
 import { ImageGenPanel } from './ImageGenPanel.tsx'
 import { ReversePane } from './ReversePane.tsx'
-import { createHttpBackend } from './api.ts'
+import { apiPath, createHttpBackend } from './api.ts'
 import { loadStudioMode, saveStudioMode } from '../reverse/persist.ts'
 import type { Backend, ReferenceSlotPlan } from './types.ts'
 
@@ -33,26 +33,14 @@ const HEALTH_PATH = 'dsh-creative/health'
 const MIN_ROOT_HEIGHT = 320
 const MIN_BODY_HEIGHT = 200
 
-/** 后端单例。 */
-const backend: Backend = createHttpBackend()
-
 /**
- * 解析宿主路由的绝对路径。
+ * 后端单例。
  *
- * 锚点必须是 `document.baseURI` 而不是 `location.pathname`：反代挂前缀时
- * 后者会把前缀吃掉，导致 404（与 `api.ts` 的 `apiPath()` 同一套逻辑）。
+ * `apiPath` 不再在本文件另写一份：它与 `api.ts` 那份逐行相同，两处并存时极易只改一边
+ * （2026-11-21 评审 CL-09；CL-01 修 query 时第一版就差点漏掉这里）。统一从 `api.ts` 导入，
+ * 末尾仍 `export { apiPath }` 保持 `index.tsx` 的对外导出不变。
  */
-function apiPath(relative: string): string {
-  const trimmed = relative.replace(/^\/+/, '')
-  if (typeof document === 'undefined') return `/${trimmed}`
-  const base = document.baseURI
-  if (typeof base !== 'string' || base === '') return `/${trimmed}`
-  try {
-    return new URL(trimmed, base).pathname
-  } catch {
-    return `/${trimmed}`
-  }
-}
+const backend: Backend = createHttpBackend()
 
 /** 模式：图 → 词 / 词 → 图。 */
 type Mode = 'word' | 'image'

@@ -84,7 +84,20 @@ export function apiPath(route: string): string {
   const base = document.baseURI
   if (typeof base !== 'string' || base === '') return `/${relative}`
   try {
-    return new URL(relative, base).pathname
+    /*
+     * **必须保留 search**（2026-11-21 评审 CL-01）。
+     *
+     * 旧写法只回 `u.pathname`，把 `?model=…` / `?limit=…` / `?format=text` 整段丢掉了，
+     * 而这三个 query 都是宿主明确要读的：
+     *   · `/capabilities?model=` → 宿主回 400「缺少 model 参数」，调用方又是 catch{} 静默，
+     *     于是报价 / 参数表 / 参考图上限长期走兜底，界面上看不出来；
+     *   · `/logs?limit=` → 退回默认 200 行；
+     *   · `/logs?format=text` → 下载拿到 JSON 而不是 .txt。
+     * pathname 与 search 分开取再拼，别用 `u.toString()`：后者会把 base 的 origin 也带回来，
+     * 在反代挂前缀的场景反而把前缀写死。
+     */
+    const url = new URL(relative, base)
+    return `${url.pathname}${url.search}`
   } catch {
     return `/${relative}`
   }
@@ -181,6 +194,17 @@ function isOutputFormat(value: unknown): value is PanelConfig['outputFormat'] {
   return value === 'png' || value === 'jpeg' || value === 'webp' || value === 'svg'
 }
 
+/**
+ * 字符串数组守卫（「技能裁掉的章节」清单）。
+ *
+ * 空数组合法（= 技能全文加载），所以不能用「非空」当守卫；只要每一项都是字符串就收。
+ * 数组里混进非字符串说明宿主那边被手改过，这时整条当**未知**处理（不回传），
+ * 而不是猜一个值写回去 —— 见 `toOutboundConfig` 的增量语义说明。
+ */
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string')
+}
+
 /** 张数区间（缺省 0/0 = 不支持参考图）。 */
 function toReferenceRange(raw: unknown): ReferenceRange {
   const source = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>
@@ -212,6 +236,13 @@ export function toPanelConfig(raw: unknown): PanelConfig {
       ? source.timeoutSec
       : DEFAULT_CONFIG.timeoutSec,
     outputFormat: isOutputFormat(source.outputFormat) ? source.outputFormat : DEFAULT_CONFIG.outputFormat,
+    // 反推技能的两个字段（CL-02：宿主一直在回，客户端两个方向都丢了）。
+    // 只在宿主**确实给了合法值**时才收，缺字段 / 形状不对就留 `undefined` ——
+    // 这个「没有」本身是要回传给调用方的信息，不能拿默认值冒充已知值。
+    ...(typeof source.reverseSkillDir === 'string' ? { reverseSkillDir: source.reverseSkillDir } : {}),
+    ...(isStringArray(source.reverseSkillDropSections)
+      ? { reverseSkillDropSections: [...source.reverseSkillDropSections] }
+      : {}),
   }
 }
 
@@ -220,11 +251,16 @@ export function toPanelConfig(raw: unknown): PanelConfig {
  *
  * 刻意**丢掉** `hasKey` / `keyHint`：那是宿主算出来的状态，前端回传只会制造
  * 「谁说了算」的歧义。明文 Key 走 `plainKey` 参数，是另一条独立通道。
+ *
+ * 反推技能的两个字段（CL-02）**只在客户端真的读到过时才带**：宿主 `PUT /config`
+ * 是增量语义，没出现过的字段它会保留磁盘上的原值；反过来，硬塞 `undefined`
+ * （序列化成 `null` 的通道）或塞一个默认值，就会把用户自己配的技能目录 / 裁章节
+ * 悄悄清掉 —— 这正是本缺陷「读不到、存回去也被覆盖」的另一半。
  * @param config - 面板配置。
  * @returns 只含宿主可写字段的对象。
  */
 export function toOutboundConfig(config: PanelConfig): Record<string, unknown> {
-  return {
+  const outbound: Record<string, unknown> = {
     protocol: config.protocol,
     baseUrl: config.baseUrl,
     model: config.model,
@@ -233,6 +269,12 @@ export function toOutboundConfig(config: PanelConfig): Record<string, unknown> {
     timeoutSec: config.timeoutSec,
     outputFormat: config.outputFormat,
   }
+  // 已知才带：`''`（= 默认技能目录）和 `[]`（= 全文加载）都是**合法值**，必须原样回传。
+  if (typeof config.reverseSkillDir === 'string') outbound.reverseSkillDir = config.reverseSkillDir
+  if (isStringArray(config.reverseSkillDropSections)) {
+    outbound.reverseSkillDropSections = [...config.reverseSkillDropSections]
+  }
+  return outbound
 }
 
 /**

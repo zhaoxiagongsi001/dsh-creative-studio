@@ -92,6 +92,17 @@ export interface Delta {
   mode: TaskMode
   dimensions: DimensionPlan[]
   referencePlan: ReferencePlanEntry[]
+  /**
+   * 让步维度：本次**不由原图决定**、且不占参考图编号的维度。
+   *
+   * 两个消费者，语义是同一个：
+   * 1. `locks` 撤下判定（该维度已让步 → 不能同时锁原图）；
+   * 2. D 组（重绘强度）口径句的边界收敛（`spec.ts` 的 `redrawFragmentOf`）。
+   *
+   * 元素 = Δ 里 mark !== 'KEEP' 的维度（面部除外：它是替换目标，不算让步），
+   * 另加 A3 的「构图 / 光线」两项（规范 §2.3 主动放弃取景位置锁定、6.3 光效可让步）。
+   */
+  concessions: DimensionId[]
   /** 技能被吊销的描写权（L3 层逐条写进 system）。 */
   overrides: OverrideEntry[]
   /** 锁定维度：保留的与被撤下的。 */
@@ -140,6 +151,22 @@ export function referenceHintText(delta: Delta): string {
   if (delta.referencePlan.length === 0) return ''
   const list = delta.referencePlan.map((entry) => `${entry.index} ${entry.label}`).join(' · ')
   return `生图需贴 ${delta.referencePlan.length} 张参考图：${list}`
+}
+
+/**
+ * 锁定维度（界面中文名）→ Δ 维度 id。
+ *
+ * 撤下判定按这张表查 `concessions`，不再按组合写 if —— 旧实现只认「服装 B2/B3」
+ * 与「姿态 A3/C2」两种组合，于是 `A2 + C3`（姿态由用户文字决定）仍然锁着原图姿态、
+ * A3 仍然锁构图与光线，提示词里「锁定原图姿态 / 构图」与「换姿态 / 构图让步」并存。
+ */
+const LOCK_DIMENSION: Readonly<Record<string, DimensionId>> = {
+  构图: 'composition',
+  光线: 'lighting',
+  服装: 'clothing',
+  姿态: 'pose',
+  背景: 'scene',
+  色调: 'color',
 }
 
 /**
@@ -278,20 +305,45 @@ export function buildDelta(options: ReverseOptions): Delta {
     { dimension: 'props', mark: 'KEEP', source: 'original', slots: ['1.5', '4'], why: '道具与神情按原图' },
   )
 
-  /* ---- 锁定维度：与替换维度冲突的自动撤下（需求 §2.3） ---- */
+  /* ---- 让步维度：本次不由原图决定的维度（锁撤下与 D 组收敛共用一张表） ----
+   *
+   * 取 Δ 里 mark !== 'KEEP' 的维度，面部除外（它是替换目标，不是让步）；再加 A3 的
+   * 构图 / 光线：规范 `person-replace-spec.md` §2.3「3-Shot 主动放弃对具体取景位置的
+   * 锁定，只锁画幅 / 机位高度 / 景别与光源方向」、§2.3 的 6 段让步句「光效可让步
+   * （允许为照亮姿态小幅调整灯位与光比）」+ §4 让步表「姿态 vs 构图 → 构图让」。 */
+  const concessions: DimensionId[] = dimensions
+    .filter((item) => item.dimension !== 'face' && item.mark !== 'KEEP')
+    .map((item) => item.dimension)
+  if (person === 'A3') {
+    concessions.push('composition', 'lighting')
+  }
+
+  /* ---- 锁定维度：与替换 / 让步维度冲突的自动撤下（需求 FR-2.3） ---- */
   const requested = options.locks ?? []
   const kept: string[] = []
   const dropped: DroppedLock[] = []
-  for (const dimension of requested) {
-    if (dimension === '服装' && clothing !== 'B1') {
-      dropped.push({ dimension, reason: '服装改由 1.4 段决定（B2/B3），不能同时锁原图服装' })
-      continue
+
+  /** 某锁定项被撤下的原因（undefined = 保留）。表驱动：看该维度是否已让步。 */
+  const lockDropReason = (lock: string): string | undefined => {
+    const id = LOCK_DIMENSION[lock]
+    if (id === undefined || !concessions.includes(id)) return undefined
+    if (id === 'clothing') return '服装改由 1.4 段决定（B2/B3），不能同时锁原图服装'
+    if (id === 'pose') {
+      if (person === 'A3') return 'A3 的姿态由档位自带（取自人物图），不能同时锁原图姿态'
+      const plan = dimensionOfOf(dimensions, 'pose')
+      return plan?.mark === 'REPLACE'
+        ? `C2 的姿态取自参考图 ${plan.refIndex ?? '?'}（姿态图），不能同时锁原图姿态`
+        : 'C3 的姿态由 1.3 段用户文字决定，不能同时锁原图姿态'
     }
-    if (dimension === '姿态' && poseFollows) {
-      const poseRefIndex = dimensionOfOf(dimensions, 'pose')
-      const reason = person === 'A3'
-        ? 'A3 的姿态由档位自带（取自人物图），不能同时锁原图姿态'
-        : `C2 的姿态取自参考图 ${poseRefIndex?.refIndex ?? '?'}（姿态图），不能同时锁原图姿态`
+    if (id === 'composition') return 'A3 构图为姿态让步（只锁画幅 / 机位 / 景别），不能同时锁原图构图'
+    if (id === 'lighting') return 'A3 光效可让步（允许调灯位与光比），光源方向另行保留，不能整项锁原图光线'
+    const plan = dimensionOfOf(dimensions, id)
+    return `该维度已由档位接管（${plan?.why ?? '见 Δ'}），不能同时锁原图`
+  }
+
+  for (const dimension of requested) {
+    const reason = lockDropReason(dimension)
+    if (reason !== undefined) {
       dropped.push({ dimension, reason })
       continue
     }
@@ -304,7 +356,7 @@ export function buildDelta(options: ReverseOptions): Delta {
   /* ---- L3 覆盖：哪些技能描写权被吊销（登记表在 skill-overrides.ts） ---- */
   const overrides = overridesFor(mode, dimensions)
 
-  return { mode, dimensions, referencePlan, overrides, locks: { kept, dropped } }
+  return { mode, dimensions, referencePlan, concessions, overrides, locks: { kept, dropped } }
 }
 
 /** 内部小工具：按维度 id 找（避免重复 find 写法）。 */

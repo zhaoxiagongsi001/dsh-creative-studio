@@ -36,7 +36,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { createHttpBackend, hasFullDetail } from './api.ts'
 import { cancelGenerate, clearGeneratedStage, dismissGenerateError, runnerState, startGenerate, subscribeRunner } from './generate-runner.ts'
 import { ArtDefs } from './art.tsx'
-import { Composer, GLOBAL_MAX_REFERENCES, isHiddenParam, prepareReference, referenceLimit, referencesRequired, type ParamState, type Reference } from './Composer.tsx'
+import { Composer, GLOBAL_MAX_REFERENCES, isHiddenParam, MAX_REFERENCES_TOTAL_CHARS, prepareReference, referenceLimit, referencesRequired, type ParamState, type Reference } from './Composer.tsx'
 import { ConfigModal } from './ConfigModal.tsx'
 import { WarnIcon } from './icons.tsx'
 import { fieldLabelOf } from './labels.ts'
@@ -65,6 +65,20 @@ function shortTime(ms: number): string {
   const date = new Date(ms)
   const pad = (value: number): string => String(value).padStart(2, '0')
   return `${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+/**
+ * 把字符数说成人话（参考图预算提示用）。
+ *
+ * 与 `Composer.tsx` 里那个同名 `formatChars()` 口径一致，但**故意不改成导出复用**：
+ * 本轮是并行修复，`Composer.tsx` 不在本次写入范围里，为一行格式化函数去动别人的文件
+ * 收益不抵冲突风险。以后真要合并成一处，删掉这里、导出那边即可。
+ * @param chars - data URL 字符数。
+ * @returns 例如 `12.3 MB` / `640 KB`。
+ */
+function formatChars(chars: number): string {
+  const mb = chars / (1024 * 1024)
+  return mb >= 1 ? `${mb.toFixed(1)} MB` : `${Math.round(chars / 1024)} KB`
 }
 
 /**
@@ -1215,6 +1229,24 @@ export function ImageGenPanel(): React.JSX.Element {
       notify(`参考图最多 ${refLimit} 张`, 'err')
       return
     }
+    /*
+     * 只判张数不够 —— 请求体是按**体积**超限的。
+     *
+     * 参考图是随 `/generate` 请求体一起 base64 发上去的，而宿主那条路上限是 32 MB：
+     * 超了只回一句「请求体不是合法 JSON，或超过了大小上限」。一个 4K PNG 转 data URL
+     * 就是十几 MB，连加两三张就顶过去了，而用户拿到的报错指向 JSON —— 完全没法定位。
+     * 「选文件」那条路（`Composer.tsx` 的 `pickFile`）早就按总量卡了，这里是漏网的一处。
+     *
+     * 口径完全复用：总预算 `MAX_REFERENCES_TOTAL_CHARS` 减掉已有的 `usedChars`，
+     * 把「本轮还能用多少」交给 `prepareReference()` 去下采样，回来后**再复核一次**
+     * 实际占用（下采样失败会原样返回，不能只信它）。
+     */
+    const usedChars = references.reduce((sum, item) => sum + item.dataUrl.length, 0)
+    const budgetLeft = Math.max(0, MAX_REFERENCES_TOTAL_CHARS - usedChars)
+    if (budgetLeft <= 0) {
+      notify(`参考图总预算已满（${formatChars(MAX_REFERENCES_TOTAL_CHARS)}），先移除一张再加`, 'err')
+      return
+    }
 
     setMenuBusy(true)
     try {
@@ -1222,7 +1254,15 @@ export function ImageGenPanel(): React.JSX.Element {
       if (!response.ok) throw new Error(`取图失败 HTTP ${response.status}`)
       // 走的和「选文件」同一条准备链路：历史图也可能很大（4K PNG 动辄几 MB），
       // 图生图时同样会撞 413。
-      const prepared = await prepareReference(await response.blob())
+      const prepared = await prepareReference(await response.blob(), budgetLeft)
+      if (prepared.chars > budgetLeft) {
+        notify(
+          `「历史 ${shortTime(image.createdAt)}」压到最小仍有 ${formatChars(prepared.chars)}，`
+          + `加上已有的会超过参考图总预算 ${formatChars(MAX_REFERENCES_TOTAL_CHARS)}，先移除一张再加`,
+          'err',
+        )
+        return
+      }
       const dataUrl = prepared.dataUrl
       setReferences((current) => {
         // 再查一次：等图的这段时间里用户可能自己又加了一张。
@@ -1235,7 +1275,9 @@ export function ImageGenPanel(): React.JSX.Element {
           ...prepared.note === '' ? {} : { note: prepared.note },
         }]
       })
-      notify(prepared.note === '' ? '已作为参考图加入左侧' : `已作为参考图加入左侧（${prepared.note}）`)
+      // 成功提示里带上体积用量：老板能直接看到「还剩多少额度」，而不是加不进去才回头猜。
+      const used = `${formatChars(usedChars + prepared.chars)}/${formatChars(MAX_REFERENCES_TOTAL_CHARS)}`
+      notify(prepared.note === '' ? `已作为参考图加入左侧（${used}）` : `已作为参考图加入左侧（${used} · ${prepared.note}）`)
     } catch (error) {
       notify(`作为参考图失败：${error instanceof Error ? error.message : String(error)}`, 'err')
     } finally {

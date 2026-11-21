@@ -278,12 +278,21 @@
   font-size: 12.5px;
   font-weight: 500;
   color: var(--dsw-alias-label-secondary);
+  /* 2026-11-21 批一 UI-04：label 是匿名 flex 项、按内容可收缩，1281 宽下被长 hint
+   * 按比例挤压，「参考图」折成「参考/图」、「粘贴」折成「粘/贴」。整行禁止折行后，
+   * label 的最小宽度 = 整词宽（不再让位），缺口全由 hint 承担（见下一条）。 */
+  white-space: nowrap;
 }
 
 .fieldLabel .hint {
   font-weight: 400;
   color: var(--dsw-alias-label-secondary);
   margin-left: auto;
+  /* 2026-11-21 批一 UI-04：让位方是 hint —— 可以压到 0 宽并出省略号，
+   * 570 窄窗下靠 min-width:0 兜底，不会把这一行撑出横向溢出。 */
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* 提示词框的外壳：跟着 .fieldPrompt 一起长，textarea 在里面 flex:1 撑满。
@@ -320,7 +329,10 @@
   line-height: 21px;
 }
 
-.prompt::placeholder { color: var(--dsw-alias-markdown-placeholder); }
+/* 2026-11-21 批一 UI-02：`markdown-placeholder` 是**底色** token（浅色 bluish-60
+ * #f5f6f7、深色 bluish-850 #2c2c2e 正好等于输入框自身底色），拿来当文字色就变成
+ * 字与底同色（浅 1.08 / 深 1.00）。换 label-tertiary：浅 3.71 / 深 6.53，弱化但可读。 */
+.prompt::placeholder { color: var(--dsw-alias-label-tertiary); }
 
 .promptTools {
   display: flex;
@@ -947,8 +959,15 @@
   white-space: nowrap;
   font-size: 12px;
   line-height: 18px;
-  color: var(--dsw-alias-state-success-primary);
+  /* 2026-11-21 批一 UI-05：green-500 #22c55e 是「状态点亮绿」，当正文色在白底只有
+   * 2.28（深色底 8.00 反而合格 —— 明暗结论相反）。浅色往墨色压一档到 #1a7d41
+   * （= green-500 60% + bluish-1000 40%）→ 5.18；深色保持原绿，见下一条覆盖。 */
+  color: color-mix(in srgb, var(--dsw-static-green-500) 60%, var(--dsw-static-neutral-bluish-1000));
 }
+
+/* 2026-11-21 批一 UI-05：深色底 #151517 上原绿已经是 8.00，不动 —— 只覆盖回原值，
+ * 免得 color-mix 在深色下把「保存成功」的绿压成墨绿。 */
+body[data-ds-dark-theme] .savedTag { color: var(--dsw-alias-state-success-primary); }
 
 .savedTag > svg { flex: none; }
 

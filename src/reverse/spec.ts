@@ -506,6 +506,75 @@ const REDRAW_OPTIONS: readonly SpecOption[] = [
   },
 ]
 
+/** D 组句子里各维度的措辞（与第 1 段「1.2 身形 / 1.3 姿态 / 1.4 服装」同一套词）。 */
+const D_REDRAW_WORD: Partial<Record<DimensionId, string>> = {
+  body: '身形',
+  pose: '姿态',
+  clothing: '服装',
+  composition: '构图',
+  lighting: '光线',
+  scene: '背景',
+  color: '色调',
+  props: '道具',
+}
+
+/**
+ * D 组（重绘强度）口径句：按本次**让步维度**收敛边界。
+ *
+ * ## 为什么必须收敛（2026-11-21 修）
+ *
+ * D 组原文（`person-replace-spec.md` §4 D 组表）是「**除身份替换外**，构图、服装、
+ * 背景、光效、色调、细节位置一律维持原样，允许的改动仅限面部区域」——这句话只在
+ * **只换脸**时成立。一旦换衣（B2/B3）、换身形（A2/A3）、换姿态（C2/C3），它就和
+ * 1.2/1.3/1.4 段的归属句正面冲突，模型只能二选一：要么遵守归属句换掉衣服，要么遵守
+ * D 组「保持原图」把整张图退回原图 —— 后者正是「出图看起来回到原图」的直接来源。
+ *
+ * ## 收敛依据（不改档位语义，只收边界）
+ *
+ * - §4 让步表：姿态 vs 构图 → 构图让；服装款式 vs 身材 → 合身度让；
+ * - §2.3：A3 主动放弃对具体取景位置的锁定，只锁画幅 / 机位高度 / 景别 / 光源方向，
+ *   光效可让步（允许为照亮姿态调整灯位与光比）。
+ *
+ * D 组剩下来的职责也才说得通：它约束的是**仍按原图走的那几个维度**允许被重绘多少。
+ *
+ * @param mode - `D1` / `D2` / `D3`。
+ * @param conceded - 本次让步维度（`Delta.concessions`，不含面部）。
+ * @returns L2 第 6 段口径句。**让步维度为空时逐字返回原文**（golden 与断言不受影响）。
+ */
+export function redrawFragmentOf(mode: RedrawMode, conceded: readonly DimensionId[]): string {
+  const base = REDRAW_OPTIONS.find((item) => item.id === mode)?.fragment ?? ''
+  if (conceded.length === 0) return base
+
+  const words = conceded.map((id) => D_REDRAW_WORD[id] ?? id)
+  const scope = `本次${words.join('、')}已由前段档位指定（按对应归属句 / 自填描述执行，**不要写「维持原样」、也不要把参考图的内容写回原图**）`
+  /** 保留清单里的措辞：D 组原文用「光效」，锁开关叫「光线」，这里跟 D 组自己的说法。 */
+  const keptWord = (id: DimensionId): string => (id === 'lighting' ? '光效' : D_REDRAW_WORD[id] ?? id)
+
+  if (mode === 'D1') {
+    const keep = (['composition', 'clothing', 'scene', 'lighting', 'color'] as DimensionId[])
+      .filter((id) => !conceded.includes(id))
+      .map(keptWord)
+    const keepText = [...keep, '细节位置'].join('、')
+    return `重绘强度（6 段要体现）：以保留参考图与原图的全部可辨信息为第一目标；${scope}；除这些维度外，${keepText}一律维持原样，其余部分只做最小必要的改动。`
+  }
+
+  if (mode === 'D2') {
+    const skeleton = (['composition', 'clothing', 'lighting'] as DimensionId[])
+      .filter((id) => !conceded.includes(id))
+      .map(keptWord)
+    const head = skeleton.length > 0
+      ? `在保留原图${skeleton.join('、')}骨架的前提下`
+      : '以同一组拍摄条件为准'
+    return `重绘强度（6 段要体现）：${head}，允许对背景细节、道具摆放、布料褶皱作自然重绘；${scope}；身份与整体氛围不变。`
+  }
+
+  // D3：激进档也只锁「脸 + 大体姿态 + 整体影调」，姿态被指定时不能再锁原图姿态。
+  const locked = conceded.includes('pose')
+    ? '仅锁定身份（脸）与整体影调'
+    : '仅锁定身份（脸）、大体姿态与整体影调'
+  return `重绘强度（6 段要体现）：${locked}，${scope}；其余背景、道具、细节允许重新组织；不追求逐像素还原，追求同一组拍摄条件下的另一张成片。`
+}
+
 /** 锁脸强度三档（P121-123 原文）。 */
 const LOCK_STRENGTH_OPTIONS: readonly SpecOption[] = [
   {
