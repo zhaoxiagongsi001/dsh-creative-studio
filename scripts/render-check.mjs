@@ -559,7 +559,19 @@ checkContains(slotsPartial, '加参考图（还差 1 张）', '生图：未满�
     return panelCss.slice(at, end)
   }
   const body2 = blockOf('.body2')
-  check('.body2 显式定义行（缺它 → 左栏溢出、参数区被裁）', /grid-template-rows:\s*minmax\(0,\s*1fr\)/.test(body2), body2.slice(0, 80))
+  /*
+   * 2026-11-21 批三（BA 方案 §2.2）：两栏从「写死 372px 的 grid」改成**弹性 flex**。
+   *
+   * 旧断言锁的是 `grid-template-rows: minmax(0,1fr)`，它只是「别塌」的手段；真正要守的语义是
+   * 「两栏并排、可换行、换行态自己能滚」。改成锁这三条，实现方式（grid/flex）不再被写死。
+   */
+  check(
+    '.body2 两栏并排 + 可换行 + 换行态自滚（缺它 → 左栏溢出、参数区被裁）',
+    /display:\s*flex/.test(body2) && /flex-wrap:\s*wrap/.test(body2) && /min-height:\s*0/.test(body2),
+    body2.slice(0, 160),
+  )
+  // 否定断言：不许再退回固定像素列宽（那是「断点判窗口、面板只有 1281」错位的根源）。
+  check('列宽必须弹性（不许回到 372px 写死 / 24vw 视口单位）', !/grid-template-columns:\s*372px/.test(panelCss), 'panelCss')
   const strip = blockOf('.historyStrip')
   check('历史条：两行 × 横向滚动（老板 Q2-A）', /grid-template-rows:\s*repeat\(2,\s*76px\)/.test(strip) && /grid-auto-flow:\s*column/.test(strip), strip.slice(0, 80))
   const viewport = blockOf('.historyViewport')
@@ -622,12 +634,51 @@ checkContains(slotsPartial, '加参考图（还差 1 张）', '生图：未满�
   const resultBlock = blockOf('.result')
   check('结果区：预览行弹性、动作条与历史定高', /grid-template-rows:\s*minmax\(0,\s*1fr\)\s+auto\s+auto/.test(resultBlock), resultBlock.slice(0, 80))
   check('预览有像素上限（别变成看照片）', /--stage-max-h:\s*\d+px/.test(resultBlock), resultBlock.slice(0, 80))
-  check('提示词块吃掉内容区剩余高度（不吃满整栏也就不留空）', /flex:\s*1 1 auto/.test(blockOf('.fieldPrompt')) && /min-height:\s*0/.test(blockOf('.fieldPrompt')), blockOf('.fieldPrompt'))
+  /*
+   * 2026-11-21 批三（BA 方案 §2.0）：语义从「可以压到 0」改成「有下限、矮窗靠滚动兜底」。
+   *
+   * 旧写法 `min-height: 0` 在 570×380 这类矮窗里把提示词框压成 **2px**（真机同款布局实测），
+   * 断点治不了它 —— 只能给像素下限。164 = label 22 + gap 6 + promptWrap 136。
+   */
+  const promptBlock = blockOf('.fieldPrompt')
+  const promptMinH = Number.parseInt(promptBlock.match(/min-height:\s*(\d+)px/)?.[1] ?? '0', 10)
+  check(
+    '提示词块有像素下限（矮窗不塌成一条线）',
+    /flex:\s*1 1 auto/.test(promptBlock) && promptMinH >= 163,
+    promptBlock,
+  )
   // 2026-11-16 截图 ⑥ 的教训：模型行一旦留在滚动区里，内容高一点点就被顶出屏幕（看起来像功能没了）。
   // 结构必须保持「内容滚动 / 模型行固定」两层：滚动只发生在 .composerBody，.actions 不许被压缩。
   check('滚动只发生在内容区（.composerBody）', /overflow-y:\s*auto/.test(blockOf('.composerBody')), blockOf('.composerBody').slice(0, 80))
   check('左栏外层自身不滚（避免第二层裁切）', /overflow:\s*hidden/.test(blockOf('.composer')))
   check('模型行固定不压缩（永远不会被顶出屏幕）', /flex:\s*none/.test(blockOf('.actions')), blockOf('.actions').slice(0, 80))
+
+  /*
+   * ===== 2026-11-21 批三（BA 方案 §6.2 新增断言）=====
+   *
+   * 这批锁的是「方案本身」而不是某一版实现：
+   *   ①B 弹性断点：列宽由**面板自己**算（不许用 vw / 写死像素），换行门槛由两个栏的 min-width 决定；
+   *   ②A 舞台双约束：舞台必须是尺寸容器，且内部框用 cqw/cqh 取 min —— 横图才能随宽度变大。
+   * studio 的样式串在本块里没有现成的，这里自带一次读取（别去引另一个块里的变量，跨块作用域）。
+   */
+  const studioRaw = readFileSync(path.join(root, 'src', 'client', 'studio.module.css'), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+  check('左列宽不用视口单位（studio.module.css 无 24vw）', !/24vw/.test(studioRaw), 'studio.module.css')
+  check(
+    '换行门槛：左 ≥300 / 右 ≥320（决定窄窗在哪折成单列）',
+    /min-width:\s*300px/.test(blockOf('.leftCol')) && /min-width:\s*320px/.test(blockOf('.result')),
+    blockOf('.leftCol').slice(0, 120),
+  )
+  check(
+    '舞台出图态：宽度 100% + 内层尺寸容器（size 包含块不显式给宽会把舞台算成 0）',
+    /\.stage:has\(\.artFrame\)[^{]*\{[^}]*width:\s*100%/.test(panelCss) && /\.stageInner:has\(\.artFrame\)[^{]*\{[^}]*container-type:\s*size/.test(panelCss),
+    blockOf('.stage').slice(0, 160),
+  )
+  check(
+    '舞台宽 = min(可用宽, 可用高 × 比例)',
+    /100cqw/.test(blockOf('.artFrame')) && /100cqh/.test(blockOf('.artFrame')),
+    blockOf('.artFrame').slice(0, 160),
+  )
 }
 
 // 历史条结构（2026-11-16 截图 ④）：40 条历史 → 两行网格 + 自绘滚动条的挂载点。

@@ -506,11 +506,17 @@ export function Composer(props: ComposerProps): React.JSX.Element {
   const reservedRef = useRef(0)
 
   /**
-   * 参考图槽的状态文案。
+   * 参考图槽的状态文案（**短版**，直接显示在 label 右侧）。
    *
-   * 分几种而不是两种 —— 「模型还没拉到」和「该模型就是不支持」是完全不同的两件事，
-   * 混成一句会让用户以为模型选错了。「必填」还要单独说，否则用户不知道
-   * 为什么生成按钮点不动。
+   * ## 为什么要分短版 / 长版（2026-11-21 修 UI-04）
+   *
+   * 左栏是 `clamp(400px,24vw,520px)` 定宽 —— 真机 1281 宽下只有 **400px**。原来这条文案是
+   * 「可多张 · 图生图（1/16）· 3.1 MB/20.0 MB ·（该模型声明 20 张，接口全局上限 16 张）· Ctrl+V 粘贴」，
+   * 远超一行放得下的宽度，于是 label 被挤成「参考/图」、尾巴被折成「粘/贴」两行
+   * （真机截图 REAL-panel-1.png、离屏台 37-image-light-570x380-* 都能复现）。
+   *
+   * 现在：可见文案压到一行（去掉冗余的「可多张」、把「声明张数 vs 接口上限」的括号解释移到
+   * refHintFull 走 title 悬停）—— 信息不丢，行也不折。
    */
   const refHint = (): string => {
     /**
@@ -518,22 +524,41 @@ export function Composer(props: ComposerProps): React.JSX.Element {
      * （见下面的 paste 监听）。所以它挂在每个分支的尾巴上 —— 连「还没配好」
      * 也照样告诉用户入口在哪，而不是等他配完才发现能粘。
      */
-    const paste = ' · Ctrl+V 粘贴'
+    const paste = ' · Ctrl+V'
     if (props.notConfigured) return `配置后可上传${paste}`
     if (model === undefined) return `模型加载中…${paste}`
     if (!model.supportsReferences) return `当前模型不支持${paste}`
     const tally = `${props.references.length}/${refLimit}`
-    // 「模型声明了 20 张、接口只收 16 张」必须说出来，否则计数器显示 0/16
-    // 会被当成「这个模型只有 16 张额度」，用户不知道为什么加不进第 17 张。
-    const clamped = (props.referenceDeclaredMax ?? 0) > refLimit
-      ? `（该模型声明 ${props.referenceDeclaredMax} 张，接口全局上限 ${refLimit} 张）`
-      : ''
-    // 有参考图时把体积用量一并显示 —— 它是「为什么加不进第 N 张」的一个真实原因。
+    // 有参考图时把体积用量带上 —— 它是「为什么加不进第 N 张」的真实原因之一。
+    // 上限用整 MB（`20 MB`），小数位只留给当前用量，省 2 个字符。
     const size = props.references.length === 0
       ? ''
-      : ` · ${formatChars(usedChars)}/${formatChars(MAX_REFERENCES_TOTAL_CHARS)}`
-    if (refRequired) return `必填 · 至少 ${model.references?.min ?? 1} 张（${tally}）${size}${clamped}${paste}`
-    return `可多张 · 图生图（${tally}）${size}${clamped}${paste}`
+      : ` · ${formatChars(usedChars)}/${Math.round(MAX_REFERENCES_TOTAL_CHARS / (1024 * 1024))} MB`
+    if (refRequired) return `必填 ≥${model.references?.min ?? 1} 张（${tally}）${size}${paste}`
+    return `图生图（${tally}）${size}${paste}`
+  }
+
+  /**
+   * 参考图槽的**完整说明**（悬停 title 用）。
+   *
+   * 短版为了不折行省掉了两处解释，它们对「为什么加不进第 17 张」很关键，不能丢：
+   * 「可多张」，以及「模型声明了 20 张、接口全局上限 16 张」这件事（否则计数器显示 0/16
+   * 会被当成「这个模型只有 16 张额度」）。
+   */
+  const refHintFull = (): string => {
+    const paste = ' · Ctrl+V 粘贴（也可以直接把图片拖进来）'
+    if (props.notConfigured) return `先完成连接配置就能上传参考图${paste}`
+    if (model === undefined) return `模型信息还在加载，稍等片刻${paste}`
+    if (!model.supportsReferences) return `当前所选模型不支持参考图${paste}`
+    const tally = `${props.references.length} / ${refLimit} 张`
+    const clamped = (props.referenceDeclaredMax ?? 0) > refLimit
+      ? `；该模型声明 ${props.referenceDeclaredMax} 张，但接口全局上限是 ${refLimit} 张`
+      : ''
+    const size = props.references.length === 0
+      ? ''
+      : `；已用 ${formatChars(usedChars)} / ${formatChars(MAX_REFERENCES_TOTAL_CHARS)}（宿主请求体上限 32 MB）`
+    const required = refRequired ? `必填，至少 ${model.references?.min ?? 1} 张。` : '可多张，图生图。'
+    return `${required}当前已选 ${tally}${clamped}${size}${paste}`
   }
 
   // 参数行**由所选模型的参数表驱动**：模型声明了什么就显示什么。
@@ -908,7 +933,7 @@ export function Composer(props: ComposerProps): React.JSX.Element {
       <div className={css.field}>
         <div className={css.fieldLabel}>
           参考图
-          <span className={css.hint}>{refHint()}</span>
+          <span className={css.hint} title={refHintFull()}>{refHint()}</span>
         </div>
         {/*
           提示词要求的参考图分工（需求 FR-7.3 / FR-9.2）：反推交接过来才有。
