@@ -84,7 +84,20 @@ export function apiPath(route: string): string {
   const base = document.baseURI
   if (typeof base !== 'string' || base === '') return `/${relative}`
   try {
-    return new URL(relative, base).pathname
+    /*
+     * **必须保留 search**（2026-11-21 评审 CL-01）。
+     *
+     * 旧写法只回 `u.pathname`，把 `?model=…` / `?limit=…` / `?format=text` 整段丢掉了，
+     * 而这三个 query 都是宿主明确要读的：
+     *   · `/capabilities?model=` → 宿主回 400「缺少 model 参数」，调用方又是 catch{} 静默，
+     *     于是报价 / 参数表 / 参考图上限长期走兜底，界面上看不出来；
+     *   · `/logs?limit=` → 退回默认 200 行；
+     *   · `/logs?format=text` → 下载拿到 JSON 而不是 .txt。
+     * pathname 与 search 分开取再拼，别用 `u.toString()`：后者会把 base 的 origin 也带回来，
+     * 在反代挂前缀的场景反而把前缀写死。
+     */
+    const url = new URL(relative, base)
+    return `${url.pathname}${url.search}`
   } catch {
     return `/${relative}`
   }

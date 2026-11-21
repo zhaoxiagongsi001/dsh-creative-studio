@@ -23,6 +23,7 @@ import {
   optionsOf,
   personOf,
   poseFollowsReference,
+  redrawFragmentOf,
   redrawOf,
   specOption,
   type ReverseOptions,
@@ -160,7 +161,16 @@ function clothingLine(delta: Delta, context: SlotContext, options: ReverseOption
     return fillSlots(option?.fragment ?? '', context)
   }
   const option = specOption('clothing', 'B1')
-  return option?.fragment ?? ''
+  /*
+   * B1（服装按原图）是**默认档**，它的 fragment 里带一个 `${bodyFit}` 槽位
+   * （spec.ts:365：合身度只在身形 REPLACE 时才允许让步）。
+   *
+   * 这里曾漏了 `fillSlots` —— 同函数 B2（:152）、B3（:160）两条路径都有，唯独默认档没有，
+   * 于是 `${bodyFit}` 以字面量进了提示词、直接发给模型：1296 组组合里 432 组命中，
+   * 且因为 golden 快照是「用当前产物重写」，坏串还被固化成了基线（2026-11-21 评审 R-01）。
+   * 现在补齐，并在 rules-check 加了「产物不得残留 ${」的否定断言防复发。
+   */
+  return fillSlots(option?.fragment ?? '', context)
 }
 
 /**
@@ -361,8 +371,10 @@ export function renderL2(delta: Delta, options: ReverseOptions): string {
     lines.push(`· 6.4 写一致性验收：${ACCEPTANCE}`)
   }
 
+  // D 组只在「仍按原图走」的维度上声明强度：换衣 / 换身形 / 换姿态（含 A3 的构图、
+  // 光线让步）由 `Delta.concessions` 决定边界，见 `spec.ts` 的 `redrawFragmentOf`。
   const redraw = specOption('redraw', redrawOf(options))
-  if (redraw !== undefined) lines.push(redraw.fragment)
+  if (redraw !== undefined) lines.push(redrawFragmentOf(redrawOf(options), delta.concessions))
 
   /* ---- 锁定（含自动撤下说明） ---- */
   const locks = locksBlock(delta)

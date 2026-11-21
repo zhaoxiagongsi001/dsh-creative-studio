@@ -1,5 +1,79 @@
 # 变更记录
 
+## 0.4.3（2026-11-21，全量评审批一：三条「静默出错」的止血）
+
+> 老板：「继续工作，做好调度，同步开展。」
+> 前置：2026-11-19 用 UI review 技能（web-design-reviewer + frontend-design）与代码 review
+> 技能（open-code-review-delegate / OCR v1.13.11 委派模式）做了 6 路并行全量评审，
+> 合并 138 条（critical 3 / high 13 / medium 43 / low 57 + UI 22），定调「需再修」。
+> 本版只做批一止血，其余进批二/批三。
+
+### 修了什么
+
+**P0-1 默认档提示词里带着字面量 `${bodyFit}`**
+`src/reverse/rules.ts` 的 `clothingLine` 三分支里，B1（服装按原图，**默认档**）漏了
+`fillSlots`，另两条（B2/B3）都有。于是 `${bodyFit}` 以字面量直接发给模型：1296 组组合
+里 **432 组（33.3%）** 命中；13 组 golden 快照有 **8 组**把坏串固化成了基线（`00-default.txt:27`）。
+补 `fillSlots` 后逐组合生效，`${bodyFit}` 会按身形档位分化成
+「合身度与褶皱按原图自然呈现」或「允许因参考图的身形出现自然的合身度与褶皱差异」。
+
+**P0-2 「取消生成」是死代码（点取消上游照跑满 180s、照常计费）**
+`src/index.ts` 原挂 `req.on('close', () => controller.abort())`。`IncomingMessage` 的
+`close` 在请求体读完那一刻就触发过（探针实测 +1ms），之后再挂不响；客户端断开只会触发
+`res` 的 close，于是 `outcome === 'aborted'` 永为死代码、索引照写。
+改成与反推路径同款的 `res.on('close')` + `req.on('aborted')` + `res.writableEnded` 守卫
+（`reverse/generate.ts:380-386` 早在 2026-11-08 就修对了，生图这半边一直漏着），并补
+「体读完后仍在 await 配置/模型目录」这段窗口的 `res.destroyed || req.destroyed` 兜底、
+`finally` 摘监听、catch 里 AbortError 归一（取消→499 / 超时→504）。
+探针实测：旧写法下客户端 300ms 断开，假上游 **3013ms 跑满**；新写法 **296ms 掐断**。
+
+**P1-1 锁定撤下只做了一半（A2+C3、A3 仍锁原图姿态/构图/光线）**
+`src/reverse/delta.ts` 新增 `Delta.concessions` = 本次让步维度（`mark !== 'KEEP'` 且非面部，
+A3 另加构图/光线），撤下判定由「两种组合写死 if」改成查表；A2+C3 现在会撤姿态、A3 撤
+构图与光线，并各自给出中文理由写进「锁定 · 自动撤下」句。依据需求 FR-2.3 / AC-4、
+`person-replace-spec.md` §2.3 与 §4 让步表。
+
+**P1-2 D 组（重绘强度）恒发「一律维持原样、仅限面部区域」，与换衣/换身形/换姿态正面冲突**
+——这是「出图看起来回到原图」的直接来源。`src/reverse/spec.ts` 新增
+`redrawFragmentOf(mode, conceded)`：**无让步维度时逐字返回原文**（纯换脸场景零影响），
+有让步时把该维度从「一律维持原样」里摘掉，并明确「本次 X 已由前段档位指定，不要写
+『维持原样』，也不要把参考图的内容写回原图」；D2 的骨架清单动态剔除、D3 姿态被指定时
+不再锁「大体姿态」。未改 PRIORITY，身份保真仍第一。
+
+**P1-3 `apiPath()` 吞掉 URL 的 query**
+`src/client/api.ts` 只回 `new URL(...).pathname`，把 `?model=` / `?limit=` / `?format=text`
+整段丢掉：`/capabilities?model=` 永远 400 且调用方 `catch{}` 静默（报价/参数表/参考图上限
+长期走兜底）、日志下载拿到 JSON 而不是 .txt。改为 `pathname + search`；顺手把
+`StudioPanel.tsx` 里逐行相同的那份实现删掉统一从 `api.ts` 导入（CL-09，两处并存时只改一边）。
+
+**UI 四条 P1（真机 1281×890 下的可读性硬伤）**
+- 深色选中态 / 「已选 N」徽标对比度 **1.90 → 6.19**（根因：底色走 alias、前景吃静态
+  `deepseek-600` 不跟主题；深色改同色阶 `deepseek-300`）。
+- 提示词占位符 **浅 1.08 → 3.71 / 深 1.00 → 6.53**（根因新定位：`markdown-placeholder`
+  是**底色** token，深色值正好等于输入框自身底色，当文字色必然 1.00；改 `label-tertiary`）。
+- 浅色 savedTag **2.28 → 5.18**（绿色在设计系统里没有主题感知 alias，浅色 `color-mix`
+  压深到 `#1a7d41`，深色覆盖回原绿保持 8.00）。
+- 「参考图」label 在 1281 宽不再折成「参考/图」、hint 不再折成「粘/贴」：label 禁止折行，
+  让位方改成 hint（`min-width:0 + overflow:hidden + ellipsis`，570 窄窗下限 43.5px 不溢出）。
+
+**自检链补两条否定断言（防 P0-1 复发）**
+- **S1** `scripts/rules-check.mjs`：全组合 1296 组 + 13 组 golden 双通道断言
+  `\$\{\w+\}` 零残留，失败文案指到「哪一档、第几行、残留了什么」。修前实测红 **432 组 + 8 组**。
+- **S2** `scripts/golden-check.mjs`：写盘/比对前加「脏串闸门」（`${` / `undefined` / `NaN` /
+  `[object Object]`），命中即拒写并 exit 1，**`--update` 同样被拦**（P0-1 正是靠 `--update`
+  把坏串烧进基线的）；「快照缺失自动落盘算通过」收紧为 fail-with-hint。
+
+### 自检
+`npm run check` 全链通过（typecheck / build / host-check / rules-check / golden-check /
+persist-check / paste-check / host-smoke / render-check），26.3s。
+`screenshots`/golden：13 组基线按语义修正重生成，产物里 `${` 残留 **0 处**。
+rules-check 因新增 1296 组穷举从约 4s 增至 10.8s（可接受）。
+
+### 遗留（进批二/批三，不在本版）
+索引读-改-写无互斥（并发丢条目）、`ResultStage` 一次 404 后永久占位、
+历史图作参考图绕过请求体预算、`extra.n` 绕过张数上限、三份 CSS 零宽高断点、
+字号 12 档 / 间距 18 种、`.ckOn i::after` 白勾在深色仅 2.33、D1 note 文案仍是旧口径。
+
 ## 0.4.2（2026-11-18，横向滚动「一拖就弹回最左边」的真正根因）
 
 > 老板（v0.4.1 之后）：「重启完了，版本也对，但是还是有问题，看上去还是像不能左右滚动或拖动，

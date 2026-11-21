@@ -471,6 +471,88 @@ contains(a3Locks, 'A3 的姿态由档位自带', 'A3 + 锁姿态：说明原因'
 const a2c2Locks = build({ person: 'A2', pose: 'C2', locks: ['构图', '姿态'] })
 contains(a2c2Locks, 'C2 的姿态取自参考图', 'A2+C2 + 锁姿态：说明原因')
 
+console.log('\n—— 产物零占位符（否定断言）——')
+/**
+ * 两条「否定断言」：产物里**不许**残留模板占位符。
+ *
+ * 来历（2026-11-21 批一止血）：P0-1 撤销服装档后，B1 分支仍把 `${bodyFit}` 原样拼进
+ * L2 —— 1296 组穷举里 432 组（33.3%）中招，而当时全链 9 个脚本**零条**「产物不得残留
+ * `${`」的断言，上面 B1 那条 needle 恰好截断在 `；${bodyFit}。` **之前**，于是全绿。
+ *
+ * 字面断言只认识它写死的那几句，考的是「我记得这里该写什么」；这条否定断言考的是
+ * 「产物里不许出现任何没被替换的占位符」，正是上面那类漏判的结构性补丁。两条通道：
+ *   ① 全组合 1296 组（覆盖所有档位交叉，P0-1 就是靠它兜住的）；
+ *   ② 13 组 golden（复用本节上面已渲染的 `bundles`，覆盖快照回归的同一批参数）。
+ * 失败文案必须能直接定位到**哪一档、第几行、残留了什么**，否则 432 条红没法修。
+ */
+const PLACEHOLDER_RE = /\$\{\w+\}/g
+
+/** 逐行找占位符残留：给「第几行、残留哪些 token、整行原文」。 */
+function placeholdersOf(text) {
+  const hits = []
+  const lines = text.split('\n')
+  for (let index = 0; index < lines.length; index += 1) {
+    const found = lines[index].match(PLACEHOLDER_RE)
+    if (found === null) continue
+    hits.push({
+      line: index + 1,
+      tokens: [...new Set(found)],
+      excerpt: lines[index].trim().slice(0, 140),
+    })
+  }
+  return hits
+}
+
+/** 组合 → 可读档位标签（「哪一档」）。 */
+function comboLabel(options) {
+  const nsfw = options.nsfw === '' ? 'NSFW 无' : options.nsfw
+  return `person=${options.person} clothing=${options.clothing} pose=${options.pose} redraw=${options.redraw} ${nsfw} dialect=${options.dialect}`
+}
+
+/** 残留清单 → 可定位的失败文案（哪一档 / 第几行 / 残留什么 / 该行原文）。 */
+function placeholderProblem(name, hits) {
+  const first = hits[0]
+  const more = hits.length > 1 ? `（另 ${hits.length - 1} 行也有）` : ''
+  return `${name}：第 ${first.line} 行残留 ${first.tokens.join(' ')}${more}「${first.excerpt}」`
+}
+
+/** 通道 ①：全组合逐条 composeSystem，全文零占位符。 */
+const dirtyCombos = []
+for (const options of combos) {
+  const hits = placeholdersOf((await compose(options)).text)
+  if (hits.length > 0) dirtyCombos.push({ options, hits })
+}
+const comboPlaceholderProblems = dirtyCombos.map(({ options, hits }) => placeholderProblem(comboLabel(options), hits))
+check(
+  `全组合（${combos.length} 组）产物零占位符（composeSystem 全文）`,
+  comboPlaceholderProblems.length === 0,
+  `${comboPlaceholderProblems.length} 组，例：${comboPlaceholderProblems.slice(0, 2).join(' ｜ ')}`,
+)
+if (dirtyCombos.length > 0) {
+  const tokens = new Map()
+  for (const { hits } of dirtyCombos) {
+    for (const hit of hits) for (const token of hit.tokens) tokens.set(token, (tokens.get(token) ?? 0) + 1)
+  }
+  const byClothing = new Map()
+  for (const { options } of dirtyCombos) byClothing.set(options.clothing, (byClothing.get(options.clothing) ?? 0) + 1)
+  console.log(`        残留 ${[...tokens].map(([token, count]) => `${token} × ${count} 组`).join('、')}`)
+  console.log(`        按服装档分布：${[...byClothing].map(([id, count]) => `${id} ${count} 组`).join('、')}`)
+  for (const line of comboPlaceholderProblems.slice(0, 3)) console.log(`        · ${line}`)
+}
+
+/** 通道 ②：13 组 golden 的 composeSystem 输出（复用上面 `bundles`，同一次渲染）。 */
+const goldenPlaceholderProblems = []
+for (const { item, bundle } of bundles) {
+  const hits = placeholdersOf(bundle.text)
+  if (hits.length > 0) goldenPlaceholderProblems.push(placeholderProblem(`golden ${item.name}`, hits))
+}
+check(
+  `golden ${CASES.length} 组产物零占位符（composeSystem 全文）`,
+  goldenPlaceholderProblems.length === 0,
+  `${goldenPlaceholderProblems.length} 组，例：${goldenPlaceholderProblems.slice(0, 2).join(' ｜ ')}`,
+)
+for (const line of goldenPlaceholderProblems.slice(0, 3)) console.log(`        · ${line}`)
+
 // ============================================================ 七、L3 冲突裁决
 
 console.log('\n—— L3 冲突裁决 ——')

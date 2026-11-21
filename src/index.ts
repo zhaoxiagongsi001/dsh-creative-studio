@@ -755,7 +755,32 @@ async function handleGenerate(req: IncomingMessage, res: ServerResponse): Promis
   let timedOut = false
   const timeoutMs = Math.max(5, current.settings.timeoutSec) * 1000
   const timer = setTimeout(() => { timedOut = true; controller.abort() }, timeoutMs)
-  req.on('close', () => { controller.abort() })
+  /**
+   * 客户端走人时的中止（**2026-11-21 修 P0-2：原来这里是一行死代码**）。
+   *
+   * 旧写法是 `req.on('close', () => controller.abort())`，挂在 `IncomingMessage` 上。
+   * 上面 `readJsonBody` 把请求体读完的那一刻，`req` 的 `close` 就已经触发过了（探针实测：
+   * 读完请求体那一刻 close 已经落地、且只触发一次），之后再挂 listener 永远收不到；
+   * 而面板点「取消」只会让**响应**那条连接消失，`req` 这边再无动静。于是上游照跑满 `timeoutSec`
+   * （默认 180s）、照常计费并写索引，下面 `outcome.kind === 'aborted'` 那条分支永远进不去。
+   *
+   * 现在挂真正会随连接消失而触发的那两个信号（与 `src/reverse/generate.ts` 同一套）：
+   *   · `res.on('close')` —— 响应还没写完连接就没了（点「取消」/ 关窗 / 刷新）；
+   *   · `req.on('aborted')` —— 老版本 Node 的断连事件，留着兜底。
+   * 正常出图结束时 `res.writableEnded === true`，这里直接跳过，不会误伤。
+   * 注意它**只**中止、不改 `timedOut` —— 「取消」与「超时」两条结局文案靠 `timedOut`
+   * 这一个标记区分（超时置 true，取消保持 false），别混。
+   */
+  const onClientGone = (): void => {
+    if (res.writableEnded) return
+    controller.abort()
+  }
+  res.on('close', onClientGone)
+  req.on('aborted', onClientGone)
+  // 还有一个窗口：请求体读完之后、上面这两行之前，中间还 await 了配置与模型目录（网络）。
+  // 客户端正好在这段里点「取消」的话，res 的 close 早就来过了，再挂 listener 也收不到 ——
+  // 挂完立刻补一次状态检查，连接已经没了就直接中止（否则第二个 P0-2 会以更小的窗口复现）。
+  if (res.destroyed || req.destroyed) controller.abort()
 
   diagnostics.push(`模型：${input.model}（协议 ${current.settings.protocol}）`)
   diagnostics.push(
@@ -868,6 +893,27 @@ async function handleGenerate(req: IncomingMessage, res: ServerResponse): Promis
       diagnostics,
     })
   } catch (error) {
+    /**
+     * 取消 / 超时掐断上游时，异常**不是每个阶段都被归一化**：`postGeneration` 只在自己的
+     * `fetch` 那个 try 里把 abort 转成 `{ kind: 'aborted' | 'timeout' }`，它后面那句
+     * `await response.text()`（`src/openrouter.ts` 内）不在 try 里。于是「上游响应头已回来、
+     * 正文还没读完」时点取消，AbortError 会一路漏到这里，被下面报成
+     * 「出图失败：This operation was aborted」—— 上游其实已经停了（不烧钱），但文案是错的。
+     *
+     * 这里按同一个判据补一次归一，保证「取消 → 499 已取消 / 超时 → 504 超时」这条语义
+     * 在任何阶段都成立。更正统的修法是把 `response.text()` 也包进 `postGeneration` 的
+     * abort 归一化里（改动在 `src/openrouter.ts`，本轮只许写 `src/index.ts`，故记入 NOTES）。
+     */
+    if (error instanceof Error && error.name === 'AbortError') {
+      if (timedOut) {
+        hostLog('error', `上游超时（${current.settings.timeoutSec}s）：在读取响应正文阶段被中止`)
+        writeJson(res, 504, { ...failure('timeout', '上游在超时时间内没有响应（可在「高级」里调大超时）'), diagnostics })
+      } else {
+        hostLog('info', '本次生成被取消（客户端断开或点了「取消」）')
+        writeJson(res, 499, { ...failure('aborted', '已取消'), diagnostics })
+      }
+      return
+    }
     hostLog('error', '出图过程抛出异常：', error)
     writeJson(res, 500, {
       ...failure('generate-failed', `出图失败：${error instanceof Error ? error.message : String(error)}`),
@@ -875,6 +921,11 @@ async function handleGenerate(req: IncomingMessage, res: ServerResponse): Promis
     })
   } finally {
     clearTimeout(timer)
+    // 监听器必须摘（与 `src/reverse/generate.ts` 的 finally 一致）：请求对象本身会随
+    // 连接回收，但摘掉能保证「结束后不再被 close/aborted 叫醒一次」——尤其在 keep-alive
+    // 下 socket 复用、事件时序与单连接不同的时候，少一次无意义的 abort 调用。
+    res.off('close', onClientGone)
+    req.off('aborted', onClientGone)
   }
 }
 
