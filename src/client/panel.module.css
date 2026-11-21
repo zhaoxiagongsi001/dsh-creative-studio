@@ -196,14 +196,28 @@
 
 /* ---------------------------------------------------------------- 主体 */
 
+/*
+ * 两栏：**弹性 flex**（2026-11-21 批三 §2.2，老板拍板 BA 的 B 案）。
+ *
+ * 原来写死 `grid-template-columns: 372px minmax(0,1fr)` —— 列宽按**视口**算，而本面板
+ * 在 DSH 外壳里比视口窄 287px（侧栏占的），「按窗口加断点」永远对不准面板自己的宽度；
+ * 两栏也不能换行，窗口一缩右栏只剩 198px、结果动作条被裁。
+ *
+ * 现在：左栏 flex-basis 百分比 + min/max，右栏吃剩余；两栏**挤不下（300+320=620）时
+ * 自动换行成单列**，换行点由 min-width 之和天然决定，不需要任何宽度断点。换行后由这里
+ * 接管滚动（面板 `.panel` 仍是 overflow:hidden，避免两层裁切）。
+ *
+ * 注意**故意不写** `align-content`：默认 stretch，单行时两栏才拉满内容区高度（与改前
+ * grid 等价）。实测写 `flex-start` 会让 .result 从 842 掉到 780、舞台少 62px、底部留空。
+ */
 .body2 {
-  display: grid;
-  grid-template-columns: 372px minmax(0, 1fr);
-  /* 行必须显式给：不写时唯一那行按内容撑开，左栏的滚动容器会把整行撑出面板、
-     底部参数区被 .panel{overflow:hidden} 一刀切掉（2026-11-16 老板截图 ③ 的根因）。 */
-  grid-template-rows: minmax(0, 1fr);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0;
   flex: 1;
   min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
 }
 
 /*
@@ -218,6 +232,13 @@
   min-height: 0;
   min-width: 0;
   border-right: 1px solid var(--dsw-alias-border-l1);
+  /* 2026-11-21 批三 §2.2：弹性栏宽。1281 宽下 32.5% ≈ 416，被 max-width 压回 372 ——
+     老板已认可的版面像素不变；窄到 300 与右栏挤不下时换行。 */
+  flex: 1 1 32.5%;
+  min-width: 300px;
+  max-width: 372px;
+  /* 只在换行态生效（两栏态被 flex 拉伸到内容区全高覆盖掉） */
+  min-height: 520px;
   /* 2026-11-08：面板自带的「生图」页头已删（与外壳顶栏重复），这里补回顶部留白 */
   padding-top: 14px;
 }
@@ -269,7 +290,14 @@
  * 没有上限时它会涨到 398px（960 高的窗口里占了半栏），参数区虽已不再被裁，但整栏
  * 重心被输入框吃掉。`max-height` 封顶后，多出来的高度由 `.actions { margin-top: auto }`
  * 收走 —— 模型 / 连接配置仍钉在最底部，中间留呼吸空隙。 */
-.fieldPrompt { flex: 1 1 auto; min-height: 0; max-height: 620px; }
+/*
+ * 2026-11-21 批三 §2.0：给**像素下限**，别让它被 flex 压到 0。
+ *
+ * 原来 `min-height: 0` 在 570×380 这类矮窗里把提示词框压成 **2px**（真机同款布局实测，
+ * 输入区等于消失），断点治不了 —— 只能给下限、让下层 .composerBody 出现滚动。
+ * 164 = label 22 + gap 6 + promptWrap 136（prompt 96 + 工具条 37 + 边框 2）。
+ */
+.fieldPrompt { flex: 1 1 auto; min-height: 164px; max-height: 620px; }
 
 .fieldLabel {
   display: flex;
@@ -690,8 +718,17 @@
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto auto;
   gap: 10px;
+  /* 2026-11-21 批三 §2.2：弹性栏宽 + 换行门槛（与左栏 300+320=620 处一起折行）。
+     780 只在换行态生效，保证单列后预览 + 动作条 + 两行历史仍能一屏放下、不被裁。 */
+  flex: 1 1 320px;
+  min-width: 320px;
+  /*
+   * 换行态兜底高度：单列时整栏要有足够高度把「预览 + 动作条 + 两行历史」放完，
+   * 否则 stage 行只剩几十像素、内部容器查询算出 0 宽、图片消失（570×380 实测踩过）。
+   * 两栏态下内容区 > 780，这条不产生作用。**必须写在 min-height: 0 之后**才生效。
+   */
   min-height: 0;
-  min-width: 0;
+  min-height: 780px;
   padding: 12px 20px;
   overflow: hidden;
   /*
@@ -723,6 +760,46 @@
   /* 工作台：画布用底色，不画框 —— 图像本身才是内容 */
   background: var(--dsw-alias-bg-multi-select);
   overflow: hidden;
+}
+
+/*
+ * 2026-11-21 批三 §3.1（老板拍板 BA 的 A 案）：**只在出图态**把舞台变成尺寸容器，
+ * 让 .artFrame 能用 cqw/cqh 读「这块画布到底多大」，从而按 min(可用宽, 可用高×比例)
+ * 取尺寸 —— 横图才能跟着面板变宽（原来内联 width 写死 min(100%,720px,高×比例)，
+ * 1440 与 1920 下图片尺寸一模一样）。
+ *
+ * 两个实测出来的前提：
+ *  1) 不能无条件加在 `.stage` 上：空态/生成中那套灰画布会从 420×595 缩成 352×595
+ *     （570×380 下更夸张），`width:100%` 也会改掉「画布贴图收紧」的观感；
+ *  2) 容器要挂在 `.stageInner`（`.artFrame` 的父级、带 20px padding）：挂在外层会让
+ *     `100cqh` 多算 40px，图片比例从 0.562 变 0.609、左右各留 11px 空条。
+ */
+.stage:has(.artFrame) { width: 100%; background: transparent; }
+.stageInner:has(.artFrame) { container-type: size; }
+
+/*
+ * 2026-11-21 批三 §2.2：只留**高度**两档兜底（面板 560 / 480；窗口高 +48，两端实测偏移
+ * 41~48px）。宽度方向一律靠弹性，不写任何宽度断点 —— 见 .body2 上方的说明。
+ */
+@media (max-height: 608px) {
+  .composerBody { gap: 8px; padding: 8px 12px 6px 16px; }
+  /* 高度档只收紧留白：行模板/历史条格数保持基线不动（避免两套几何互相打架）。 */
+  .history { padding-top: 6px; }
+}
+
+@media (max-height: 528px) {
+  /* 矮窗不再改历史条格数（原来 2×76 → 1×64 会把 decode 尺寸与行模板断言打穿）。 */
+  /* 缩略图尺寸保持 76（见上一条）。 */
+  /* 参考图槽尺寸保持 76/72（矮窗靠 .body2 滚动兜底）。 */
+  /* 结果区行模板保持基线（预览行 minmax(0,1fr)），矮窗靠 .body2 滚动，不改内部网格。 */
+  .genMeta { flex-wrap: nowrap; overflow: hidden; }
+  .genMeta > span {
+    flex: 0 1 auto;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 }
 
 .stageInner {
@@ -760,6 +837,13 @@
 /* 大图 */
 .artFrame {
   position: relative;
+  /*
+   * 2026-11-21 批三 §3.1：宽度 = min(可用宽, 可用高 × 比例)。
+   * 第一行是**降级**（不支持容器查询单位时与 v0.4.4 等价），第二行才是主约束，支持时覆盖。
+   * 结果：竖图 / 4:3 仍受高度限制（像素不变），只有 16:9 及更宽的横图开始吃宽度红利。
+   */
+  width: min(100%, 720px, calc(var(--stage-max-h) * var(--art-ratio, 1)));
+  width: min(100cqw, calc(100cqh * var(--art-ratio, 1)));
   max-width: 100%;
   max-height: 100%;
   border-radius: var(--dsw-radius-sm);

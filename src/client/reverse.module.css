@@ -11,6 +11,18 @@
   gap: 10px;
   min-height: 0;
   min-width: 0;
+  /*
+   * 2026-11-21 批三 §2.2：词模式左栏弹性栏宽（与 studio.module.css 的 .wordBody 配套）。
+   * 三个细节都是实测定的：
+   *  · `flex-grow: 0` —— 这一栏不该抢右侧余量（grow:1 时 1281 下会长到上限）；
+   *  · 显式 `box-sizing: border-box` —— reverse 模块没有全局 border-box，max-width 会吃
+   *    内容盒（520 + 40 内边距 = 560 边框盒），左栏就从老板认可的 400 变 560；
+   *  · max-width 520 与词模式原设计口径一致（超宽屏封顶）。
+   */
+  flex: 0 1 31.2%;
+  min-width: 300px;
+  max-width: 520px;
+  box-sizing: border-box;
   padding: 0 16px 16px 24px;
   /* 同 .right：窗口压矮时允许滚，不要把「反推」按钮裁掉（2026-11-17 实测 1024×768）。 */
   overflow-y: auto;
@@ -302,6 +314,10 @@ body[data-ds-dark-theme] .ckOn { color: var(--dsw-static-deepseek-300); }
   gap: 10px;
   min-height: 0;
   min-width: 0;
+  /* 2026-11-21 批三 §2.2：词模式右栏弹性栏宽 + 换行门槛（左 300 + 右 320 = 620 处折行）。 */
+  flex: 1 1 320px;
+  min-width: 320px;
+  min-height: 620px;
   padding: 0 24px 16px 0;
   /* 窗口变矮时**允许滚动**而不是裁切（2026-11-17 实测 1024×768 右栏被切成一半）。
      参数带 + 参数影响条是定高的，提示词卡自己会滚，整栏再兜一层滚动。 */

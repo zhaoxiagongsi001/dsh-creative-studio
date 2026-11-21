@@ -86,7 +86,14 @@ function ArtStage(props: { image: GeneratedImage; onOpen: () => void }): React.J
   const numericRatio = Number.isFinite(wRatio) && Number.isFinite(hRatio) && hRatio > 0 ? wRatio / hRatio : 1
   const style = {
     aspectRatio: ratio,
-    width: `min(100%, 720px, calc(var(--stage-max-h, 420px) * ${numericRatio}))`,
+    /*
+     * 2026-11-21 批三 §3.1：**删掉**这里的内联宽度。
+     *
+     * 原来宽度由 JS 写死 `min(100%, 720px, 高 × 比例)`，于是 1440 与 1920 下图片尺寸完全
+     * 相同（宽出来的部分白留着）。现在交给 CSS 的 `min(100cqw, 100cqh × --art-ratio)`：
+     * 舞台内层是尺寸容器，按「这块画布实际多大」算，横图才跟着面板变宽。
+     * `--art-ratio` 仍然下发，CSS 读它。
+     */
     [PREVIEW_RATIO_PROP]: String(numericRatio),
   } as React.CSSProperties
   return (
