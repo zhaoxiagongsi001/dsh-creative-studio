@@ -1,5 +1,42 @@
 # 变更记录
 
+## 0.4.6（2026-11-21，热修：0.4.3 引入的「生图必报已取消」回归）
+
+> 老板真机：「生图报错：已取消（code: aborted）」。宿主日志 12:46–12:47 连 5 条都是
+> 「生成开始 → 实际发送 → 本次生成被取消（客户端断开或点了「取消」）」同一秒。
+
+### 根因（0.4.3 批一修 P0-2 时我自己引入的）
+
+修「取消生成是死代码」时，除了把监听改到 `res.on('close')`，我还加了一行兜底：
+
+```ts
+if (res.destroyed || req.destroyed) controller.abort()   // ← 错在这一半
+```
+
+**`req.destroyed` 不能用来判断「客户端走了」**：Node 在请求体读完、
+`IncomingMessage` 完成之后会自动 destroy 它。而这行兜底前面隔着两次 `await`
+（读配置 / 拉模型目录），实测到那时 `req.destroyed` 已经是 true ——
+探针 `fix/regression/probe-destroyed.mjs`：body 读完那一刻 `false`，**30ms 后 `true`**。
+
+于是每个**正常**请求一进 handler 就被 abort，`postGeneration` 立刻返回
+`outcome.kind === 'aborted'`，界面报「已取消」。讽刺的是：P0-2 修的是「取消没生效」，
+结果修成了「不取消也取消」。
+
+### 改法
+
+`src/index.ts`：兜底条件收紧成只看响应侧 ——
+`if (res.destroyed && !res.writableEnded) controller.abort()`。
+`res.destroyed` 只在连接真的断了时为 true，且要求响应还没写完，正常出图结束后不会误伤。
+
+### 回归护栏（这次让自检能拦住）
+
+`scripts/host-check.mjs` 新增 2 条断言（已做反向验证：把回归写回去必红）：
+- 「取消守卫只看响应侧（源码里不许出现 `req.destroyed`）」——判前先剥注释（文件里恰好有引用该字段的说明文字）；
+- 「取消守卫成对存在（`res.on('close', onClientGone)` + `res.writableEnded`）」。
+
+### 自检
+`npm run check` 全链绿（`host-check` 36/36）。
+
 ## 0.4.5（2026-11-21，全量评审批三：弹性断点 + 舞台随宽度）
 
 > 老板拍板 **BA**（①断点走弹性 B 案、②空间走舞台双约束 A 案）。批三只动布局机制，

@@ -780,7 +780,19 @@ async function handleGenerate(req: IncomingMessage, res: ServerResponse): Promis
   // 还有一个窗口：请求体读完之后、上面这两行之前，中间还 await 了配置与模型目录（网络）。
   // 客户端正好在这段里点「取消」的话，res 的 close 早就来过了，再挂 listener 也收不到 ——
   // 挂完立刻补一次状态检查，连接已经没了就直接中止（否则第二个 P0-2 会以更小的窗口复现）。
-  if (res.destroyed || req.destroyed) controller.abort()
+  /*
+   * ⚠️ 这里**只能**看 `res`，绝对不能把 `req.destroyed` 写进条件（2026-11-21 真机回归）：
+   *
+   * Node 在请求体读完、`IncomingMessage` 完成之后会自动 destroy 它。而这一行前面隔着两次
+   * `await`（读配置 / 拉模型目录），实测那时 `req.destroyed` **已经是 true**（探针
+   * `fix/regression/probe-destroyed.mjs`：body 读完那一刻 false，30ms 后 true）。
+   * 于是 `|| req.destroyed` 会把**每一个正常请求**都判成「客户端断开」，点生成必报
+   * 「已取消（code: aborted）」——老板 2026-11-21 12:46–12:47 连试 5 次全中，宿主日志里
+   * 每条都是「生成开始 → 实际发送 → 本次生成被取消」同一秒。
+   *
+   * 真正代表「客户端没了」的只有响应侧：`res.destroyed`（连接断了）且响应还没写完。
+   */
+  if (res.destroyed && !res.writableEnded) controller.abort()
 
   diagnostics.push(`模型：${input.model}（协议 ${current.settings.protocol}）`)
   diagnostics.push(

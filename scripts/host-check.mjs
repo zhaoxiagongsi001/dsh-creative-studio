@@ -139,6 +139,24 @@ check('docs/person-replace-spec.md 存在', existsSync(path.join(root, 'docs/per
   const indexSource = await readText('src/index.ts')
   check('缩略图超时会 kill 子进程（不做进程泄漏）', /child\.kill\(\)/u.test(thumbsSource) && /clearTimeout\(timeout\)/u.test(thumbsSource))
   check('ffmpeg 不可用可恢复（不是一票否决到重启）', /ffmpegRetryAt/u.test(thumbsSource) && /FFMPEG_RETRY_MS/u.test(thumbsSource))
+  /*
+   * 2026-11-21 真机回归护栏：「客户端走了」的兜底判断里**绝对不能**出现 `req.destroyed`。
+   *
+   * Node 在请求体读完、IncomingMessage 完成之后会自动 destroy 它；而这段兜底前面隔着两次
+   * await（读配置 / 拉模型目录），实测那时 `req.destroyed` 已经是 true（探针
+   * fix/regression/probe-destroyed.mjs：body 读完那一刻 false，30ms 后 true）。
+   * 一旦写进条件，**每一个正常请求**都会被判成「客户端断开」→ 点生成必报「已取消」。
+   * 所以这里做两条锁：不许出现 req.destroyed；必须存在响应侧 close + writableEnded 守卫。
+   */
+  // 先剥注释再判：这个文件里恰好有引用该字段的说明文字（注释不该算违规）。
+  const indexCode = indexSource.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
+  check('取消守卫只看响应侧（源码里不许出现 req.destroyed）', !/req\.destroyed/u.test(indexCode), '见 2026-11-21 真机回归')
+  check(
+    '取消守卫成对存在（res.on(close) + writableEnded）',
+    /res\.on\('close',\s*onClientGone\)/u.test(indexSource) && /res\.writableEnded/u.test(indexSource),
+    'res 侧守卫',
+  )
+
   // M3：详情路由**不能**与 /image 共享前缀，否则靠注册顺序才不串味。
   const imagePath = /image: '([^']+)'/u.exec(indexSource)?.[1] ?? ''
   const detailPath = /imageDetail: '([^']+)'/u.exec(indexSource)?.[1] ?? ''
