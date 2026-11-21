@@ -103,7 +103,22 @@ function ArtStage(props: { image: GeneratedImage; onOpen: () => void }): React.J
       onDoubleClick={props.onOpen}
       title="双击用系统默认程序打开原图"
     >
-      <ImageOrArt image={image} variant="stage" />
+      {/*
+        舞台侧必须给 `ImageOrArt` 一个随图片变化的 `key`。
+        `ImageOrArt` 的 `failed` 是组件内部 state，只在**挂载**时初始化为 false，
+        从来不跟 `image.imageUrl` 走 —— 于是只要有一张图的 `<img>` 报过 error
+        （宿主路由没挂上 / 文件被删，见下面 `ImageOrArt` 的注释），这颗 state 就
+        一直是 true，而舞台这个位置**始终是同一个组件实例**：之后点任何历史图、
+        生成出任何新图，都会一直显示占位插画，只有重挂载面板才恢复。用户看到的是
+        「生成了但不显示图」，比裂图更能骗人。
+        用 key 换实例而不是 `useEffect(() => setFailed(false), [imageUrl])`：
+        1) 直接让 state 跟着图片一起重建，不会出现「新图先闪一帧占位插画」；
+        2) 少一条 effect 与一次多余的重渲染，也不会漏掉「换图且新图仍失败」的时序；
+        3) 键取 `id` 就够 —— 图址是由 id 拼出来的（`/dsh-creative/image/<id>`），
+           同一个 id 的 `imageUrl` 不会变；换了图就是换了 id。
+        历史条那边不受影响：它的外层按钮本来就按 `item.id` 做 key。
+      */}
+      <ImageOrArt key={image.id} image={image} variant="stage" />
       <span className={css.costBadge}>
         <CoinIcon />
         {formatCost(image.cost)} <span className={css.ok}>· 已计费</span>

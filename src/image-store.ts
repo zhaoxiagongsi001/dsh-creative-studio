@@ -10,8 +10,9 @@
  *     `1536 × 864` 这种角标必须是量出来的 —— 按比例估算是编数据，一旦和真图对不上
  *     就是在骗用户。所以这里解析 PNG/JPEG/WebP 的文件头拿真实宽高（约 40 行）。
  */
-import { copyFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { historyIndexPath, imageOutDir } from './config-store.ts'
+import { hostLog } from './log-store.ts'
 
 /** 索引里保留的最大条数（最新的在前）。 */
 export const MAX_INDEX_ENTRIES = 200
@@ -157,10 +158,56 @@ export function measureSize(buffer: Buffer): string {
   return `${size.width} × ${size.height}`
 }
 
-// --------------------------------------------------------------- 索引读写
+// --------------------------------------------------- 索引读写队列（进程内串行）
 
-/** 读索引（最新在前）。文件不存在/损坏都返回空数组。 */
-export async function readImageIndex(): Promise<StoredImage[]> {
+/**
+ * 索引读写的**进程内串行队列**（读也排队，理由见下）。
+ *
+ * 为什么必须有它（2026-11-21 修 H-02）：`index.json` 的更新是「读全量 → 改一条 →
+ * 写全量」。改之前 `patchIndexEntry`（手动保存 / 自动另存）与 `saveGeneratedImage`
+ * （出图落盘）各自直接 `readImageIndex()` → 改 → `writeImageIndex()`，两段之间没有
+ * 任何互斥。并发生成、或「生成中点保存」时，后一段拿到的读快照里没有先一段刚加进去
+ * 的条目，写回去就把它**整条覆盖**掉了 —— 图还在 `out/` 里，索引里却没了，用户视角
+ * 是「这张图凭空消失」。
+ *
+ * 为什么**读**也进这条队列：Windows 上 `rename` 去覆盖一个「此刻正被打开」的文件会
+ * 直接 EPERM（本机实测：一边按 0ms 持续读、一边 rename 200 次，失败 125 次）。真实场景里
+ * `/history`（面板每次刷新）、`/detail/<id>`、每张缩略图的 `/image/<id>` 都在读
+ * `index.json`，出图落盘正好撞上它们就会「保存失败」。让本进程的读与写排成一队，
+ * 这一半撞车从源头消失；跨进程的撞车（杀软扫描、别处打开）再由 {@link renameWithRetry}
+ * 的短暂重试兜住。
+ *
+ * 代价是读也要等锁：索引是几十 KB 的小 JSON，读一次是微秒级，慢的只有写那一侧
+ * （写时才会持有 rename 那一下），面板刷新感觉不到。
+ *
+ * 只覆盖**本进程**：跨进程同时写同一数据目录，rename 仍保证文件不会半截，但
+ * 「读快照过时」导致的条目覆盖在跨进程下仍可能发生（见 NOTES 的遗留风险）。
+ */
+let indexQueue: Promise<unknown> = Promise.resolve()
+
+/** 唯一临时文件名的自增序号（与 pid、时间戳一起保证不撞名）。 */
+let tempSerial = 0
+
+/**
+ * 串行执行一段索引操作（读、或「读 → 改 → 写」整段）。
+ *
+ * ⚠️ 临界区里的读**必须**用 {@link readImageIndexUnlocked}：在锁里再调加锁版
+ * `readImageIndex()` 会等自己这一环，直接死锁。
+ * @param task - 完整临界区。
+ * @returns `task` 的返回值。
+ */
+function withIndexLock<T>(task: () => Promise<T>): Promise<T> {
+  const result = indexQueue.then(task, task)
+  // 链上只留「已收尾」信号：用 then 的两个分支把失败吞掉，只留一条干净的续行。
+  indexQueue = result.then(() => undefined, () => undefined)
+  return result
+}
+
+/**
+ * 只读快照，**不加锁**。
+ * 只给临界区内部（{@link withIndexLock} 的回调里）用；外部一律用 `readImageIndex()`。
+ */
+async function readImageIndexUnlocked(): Promise<StoredImage[]> {
   let text: string
   try {
     text = await readFile(historyIndexPath(), 'utf8')
@@ -179,28 +226,95 @@ export async function readImageIndex(): Promise<StoredImage[]> {
   }
 }
 
-/** 写索引（原子写：临时文件 + rename）。 */
+// --------------------------------------------------------------- 索引读写
+
+/**
+ * 读索引（最新在前）。文件不存在/损坏都返回空数组。
+ *
+ * 走写锁队列：不是为了「读到一致快照」（rename 本身已保证），而是为了在本进程内
+ * **不与该次写入的 rename 撞车**（Windows 上 rename 覆盖被打开的文件会 EPERM）。
+ */
+export async function readImageIndex(): Promise<StoredImage[]> {
+  return withIndexLock(readImageIndexUnlocked)
+}
+
+/**
+ * Windows 上 `rename` 覆盖**正被打开**的目标会失败：EPERM / EACCES / EBUSY，通常是杀毒
+ * 软件正在扫描刚写完的临时文件，或别的进程恰好打开着 `index.json`。这类都是**瞬时**的，
+ * 退避重试几次就能过去；其它错误（ENOENT、ENOSPC…）不重试，立刻上抛。
+ *
+ * 本进程自己的读者已经排在写锁队列里（见 {@link withIndexLock}），不存在这半边撞车；
+ * 这里只兜外部句柄。重试上限刻意压在小几百毫秒内：宁可偶尔让一次保存失败并报错，
+ * 也不要把面板卡在「保存中」。**持续**被外部高频打开这种极端情况重试也救不了，
+ * 但其后果是「一次保存失败 + 可读错误」，不会写坏索引、不会留半截文件。
+ */
+const RENAME_ATTEMPTS = 6
+
+/**
+ * `rename` 带瞬时失败重试。
+ * @param from - 临时文件。
+ * @param to - 目标文件（`index.json`）。
+ */
+async function renameWithRetry(from: string, to: string): Promise<void> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await rename(from, to)
+      return
+    } catch (error) {
+      const code = (error as { code?: string }).code
+      const transient = code === 'EPERM' || code === 'EACCES' || code === 'EBUSY'
+      if (!transient || attempt >= RENAME_ATTEMPTS) throw error
+      // 5 / 10 / 20 / 40 / 80ms（合计约 155ms）：够躲开一次扫描或一次短暂打开，又不至于让面板卡住。
+      await new Promise((resolve) => setTimeout(resolve, 5 * 2 ** (attempt - 1)))
+    }
+  }
+}
+
+/**
+ * 写索引（原子写：唯一临时文件 + rename）。
+ *
+ * tmp 名必须**唯一**：以前是固定的 `${file}.tmp`，两路并发时后一路的 `writeFile`
+ * 会把同一个 tmp 清空重写，前一路的 `rename` 就可能把别人写了一半的内容搬成
+ * `index.json`（或被 ENOENT 打断）。现在带上 pid + 进程内自增序号 + 时间戳，每路各写
+ * 各的，`rename` 落到目标名那一步才是原子的。
+ *
+ * 失败要收干净：写入/rename 失败时把 tmp 删掉，不在数据目录里留半截文件；同时记一条
+ * error 日志，再抛一个带路径的可读错误（失败不能静默——静默就是「图看起来丢了」）。
+ * @param entries - 完整索引（会截到 {@link MAX_INDEX_ENTRIES}）。
+ */
 async function writeImageIndex(entries: StoredImage[]): Promise<void> {
   const file = historyIndexPath()
-  const temp = `${file}.tmp`
-  await writeFile(temp, `${JSON.stringify(entries.slice(0, MAX_INDEX_ENTRIES), null, 2)}\n`, 'utf8')
-  await rename(temp, file)
+  const temp = `${file}.${process.pid}-${(tempSerial += 1).toString(36)}-${Date.now().toString(36)}.tmp`
+  try {
+    await writeFile(temp, `${JSON.stringify(entries.slice(0, MAX_INDEX_ENTRIES), null, 2)}\n`, 'utf8')
+    await renameWithRetry(temp, file)
+  } catch (error) {
+    await rm(temp, { force: true }).catch(() => {})
+    const message = `写图片索引失败（${file}）：${error instanceof Error ? error.message : String(error)}`
+    hostLog('error', message)
+    throw new Error(message)
+  }
 }
 
 /**
  * 就地更新索引里的一条（用来记 `autoSavedPath` 这类事后才知道的字段）。
+ *
+ * 整段「读全量 → 改一条 → 写全量」在 {@link withIndexLock} 里跑：与出图落盘、
+ * 与另一次保存都是同一道锁，后写不会再拿过时的读快照覆盖掉刚加进来的条目。
  * @param id - 图片 id。
  * @param patch - 要合并进去的字段。
  * @returns 更新后的条目；id 不存在时 undefined。
  */
 export async function patchIndexEntry(id: string, patch: Partial<StoredImage>): Promise<StoredImage | undefined> {
-  const index = await readImageIndex()
-  const at = index.findIndex((entry) => entry.id === id)
-  if (at < 0) return undefined
-  const next = { ...index[at]!, ...patch }
-  index[at] = next
-  await writeImageIndex(index)
-  return next
+  return withIndexLock(async () => {
+    const index = await readImageIndexUnlocked()
+    const at = index.findIndex((entry) => entry.id === id)
+    if (at < 0) return undefined
+    const next = { ...index[at]!, ...patch }
+    index[at] = next
+    await writeImageIndex(index)
+    return next
+  })
 }
 
 /** 去掉路径末尾的斜杠（`\` 或 `/`）。 */
@@ -253,6 +367,48 @@ export interface SaveInput {
 }
 
 /**
+ * 在 `out/` 里**独占创建**一个不会撞名的图片文件，返回文件名与完整路径。
+ *
+ * ## 为什么要「独占创建」而不是直接 writeFile（2026-11-21 修）
+ *
+ * 文件名原本是 `${时间戳(秒)}_${模型}${multiSuffix}.${扩展名}`：时间戳只到秒，
+ * 多张的序号又只在「同一次请求内的第 2 张及以后」才有。于是**两次独立请求**只要落在
+ * 同一秒、同一个模型（连点「重新生成」、两个面板同时出图、批量脚本），文件名就一模一样，
+ * 后写直接覆盖先写 —— `out/` 里少一张图，而索引里两条记录指向同一个路径。
+ * 用户视角是「生成出来了，点历史却是另一张」。
+ *
+ * 修法：用 `flag: 'wx'`（独占创建）落盘。同名已存在时系统会报 EEXIST 而**不会覆盖**，
+ * 于是天然对并发安全（不是先 probe 再写那种 TOCTOU 写法）；撞名就按 `-2`、`-3` 递增找
+ * 下一个空位。
+ * @param outDir - `out/` 目录。
+ * @param base - 不含扩展名的主干（时间戳 + 模型 + 多图序号）。
+ * @param extension - 扩展名（不带点）。
+ * @param buffer - 图片字节。
+ * @returns 实际使用的文件名与完整路径。
+ */
+async function writeUniqueImage(
+  outDir: string,
+  base: string,
+  extension: string,
+  buffer: Buffer,
+): Promise<{ fileName: string; savedPath: string }> {
+  const MAX_ATTEMPTS = 50
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
+    const fileName = attempt === 0 ? `${base}.${extension}` : `${base}-${attempt + 1}.${extension}`
+    const savedPath = `${outDir}\\${fileName}`
+    try {
+      await writeFile(savedPath, buffer, { flag: 'wx' })
+      return { fileName, savedPath }
+    } catch (error) {
+      const code = (error as { code?: string }).code
+      // 只有「已存在」才换名重试；其余错误（权限、磁盘满）立刻上抛，不要吞。
+      if (code !== 'EEXIST') throw error
+    }
+  }
+  throw new Error(`同名图片文件过多（${base}.${extension} 及 -2…-${MAX_ATTEMPTS}），请清理 out/ 后重试`)
+}
+
+/**
  * 把一张图写进 `out/` 并更新索引。
  * @param input - 图片与元数据。
  * @returns 索引条目。
@@ -264,9 +420,13 @@ export async function saveGeneratedImage(input: SaveInput): Promise<StoredImage>
   const buffer = Buffer.from(input.b64, 'base64')
   const now = new Date()
   const suffix = input.sequence > 0 ? `_${input.sequence + 1}` : ''
-  const fileName = `${stamp(now)}_${slugOf(input.model)}${suffix}.${extensionOf(input.mediaType)}`
-  const savedPath = `${outDir}\\${fileName}`
-  await writeFile(savedPath, buffer)
+  // 独占创建：同秒同模型的第二次落盘不会再覆盖第一张（见 writeUniqueImage 的注释）。
+  const { fileName, savedPath } = await writeUniqueImage(
+    outDir,
+    `${stamp(now)}_${slugOf(input.model)}${suffix}`,
+    extensionOf(input.mediaType),
+    buffer,
+  )
 
   const entry: StoredImage = {
     id: `gen-${now.getTime().toString(36)}-${input.sequence}-${Math.random().toString(36).slice(2, 6)}`,
@@ -289,10 +449,15 @@ export async function saveGeneratedImage(input: SaveInput): Promise<StoredImage>
     ...input.batchCount === undefined ? {} : { batchCount: input.batchCount },
   }
 
-  const index = await readImageIndex()
-  index.unshift(entry)
-  await writeImageIndex(index)
-  return entry
+  // 写入段（读全量 → 插到最前 → 写全量）过同一道写锁：与并发的 patch / 另一次落盘
+  // 互斥，不会再拿过时快照把别人刚加进去的条目覆盖掉。
+  // 图片文件本身在锁外写：文件名带时间戳与序号、各写各的，不必占着锁做磁盘 IO。
+  return withIndexLock(async () => {
+    const index = await readImageIndexUnlocked()
+    index.unshift(entry)
+    await writeImageIndex(index)
+    return entry
+  })
 }
 
 /** 按 id 找一张图。 */

@@ -98,8 +98,22 @@ export interface PanelConfig {
    *
    * 空串 = 默认 `$DSH_HOME/skills/image-prompt-reverse`；也可写技能名或绝对路径。
    * 宿主每次反推都重新扫描该目录的 `SKILL.md` + `references/*.md`。
+   *
+   * **为什么是可空的（CL-02）**：宿主 `GET /config` 的 `PublicConfig` 会回这个字段，
+   * 但客户端旧版整条链路都没接它 —— 读出来永远是空、存回去也不带。补链路时不能给它
+   * 塞默认值当「已知值」：宿主 `PUT /config` 是**增量**语义（只应用出现过的字段），
+   * 客户端没真的读到就硬回一个默认值，会把宿主磁盘上那份真实配置覆盖掉。
+   * 所以 `undefined` 是**有含义**的：表示「客户端不知道，回传时不要提这个字段」。
    */
-  reverseSkillDir: string
+  reverseSkillDir?: string
+  /**
+   * 反推技能里**要裁掉的章节标题**（宿主默认 `['工作流程']`；空数组 = 全文加载）。
+   *
+   * 按章节标题匹配而不是行号，技能升级后顺序变了也指得准。可空语义同上：缺字段即
+   * `undefined`，回传时省略整个字段，交给宿主保留它自己那份值；空数组是**合法值**
+   * （= 全文加载），必须原样回传，不能当成「没配」丢掉。
+   */
+  reverseSkillDropSections?: string[]
 }
 
 /** 可选生图模型（阶段 4 由 `GET /images/models` 动态拉取）。 */
