@@ -19,6 +19,7 @@
  */
 import { createHttpBackend, HostRouteError } from './api.ts'
 import {
+  REVERSE_SNAPSHOT_VERSION,
   loadReverseBootRun,
   loadReverseSnapshot,
   patchReverseSnapshot,
@@ -44,7 +45,6 @@ export type RunState =
       text: string
       type: string
       typeSource: 'model' | 'inferred' | 'none'
-      cardsSource: 'model' | 'inferred' | 'none'
       provider: string
       model: string
       routeSource: string
@@ -66,9 +66,6 @@ const listeners = new Set<() => void>()
 /** 在飞请求的控制器：只有「取消」会动它，客户端卸载不会。 */
 let inflight: AbortController | undefined
 
-/** 模型推荐、界面还没消费掉的卡片 id。 */
-let pending: string[] = loadReverseSnapshot().pendingCards
-
 /** 页面刚加载时的状态判定：中断 / 失败 / 成功 / 空。 */
 function hydrate(): RunState {
   const boot = loadReverseBootRun()
@@ -89,7 +86,6 @@ function runFromResult(result: ReverseSnapshotResult): RunState {
     text: result.text,
     type: result.type,
     typeSource: result.typeSource,
-    cardsSource: result.cardsSource,
     provider: result.provider,
     model: result.model,
     routeSource: '',
@@ -106,7 +102,6 @@ function snapshotOf(run: Extract<RunState, { kind: 'done' }>): ReverseSnapshotRe
     chars: run.text.length,
     type: run.type,
     typeSource: run.typeSource,
-    cardsSource: run.cardsSource,
     provider: run.provider,
     model: run.model,
     elapsedMs: run.elapsedMs,
@@ -180,8 +175,7 @@ export function startReverse(images: ReverseImages, options: ReverseOptions): vo
   inflight = controller
   emit({ kind: 'running', startedAt })
   // 先落盘：页面若在跑的过程中被刷新，下一次挂载才知道「上次没跑完」。
-  patchReverseSnapshot({ inflight: { startedAt }, result: null, error: null, pendingCards: [] })
-  pending = []
+  patchReverseSnapshot({ inflight: { startedAt }, result: null, error: null })
 
   void (async () => {
     try {
@@ -194,7 +188,6 @@ export function startReverse(images: ReverseImages, options: ReverseOptions): vo
           text,
           type: result.type ?? '',
           typeSource: result.typeSource ?? (result.type === undefined || result.type === '' ? 'none' : 'model'),
-          cardsSource: result.cardsSource ?? ((result.recommendedCards?.length ?? 0) === 0 ? 'none' : 'model'),
           provider: result.provider ?? '',
           model: result.model ?? '',
           routeSource: result.routeSource ?? '',
@@ -208,14 +201,20 @@ export function startReverse(images: ReverseImages, options: ReverseOptions): vo
             needFullBody: slot.needFullBody,
           })),
         }
-        pending = result.recommendedCards ?? []
+        /**
+         * 这里**不再有**「卡片推荐」相关字段（2026-11-22 两次改动合流）。
+         *
+         * v0.4.8 先去掉「自动勾选」（老板要求「需要时我自己勾选」）；v0.4.9 干脆把
+         * 宿主侧的推荐链路也删了 —— system 里那层 1500 字符的卡片库清单、输出协议里的
+         * 「卡片：」行、本地 matchCards 兜底全部下线，响应里不再有 recommendedCards /
+         * cardsSource。风格卡只剩一条路：用户在建议行自己点 → 进 L2 的【创意方向】块。
+         */
         emit(run)
         // 执行体自己落盘：这时面板可能已经卸载，没人替它写。
         patchReverseSnapshot({
           inflight: null,
           result: snapshotOf(run),
           error: null,
-          pendingCards: pending,
         })
         return
       }
@@ -280,42 +279,27 @@ export function clearRun(): void {
   const controller = inflight
   inflight = undefined
   controller?.abort()
-  pending = []
-  patchReverseSnapshot({ inflight: null, result: null, meta: null, error: null, pendingCards: [] })
+  patchReverseSnapshot({ inflight: null, result: null, meta: null, error: null })
   emit({ kind: 'idle' })
-}
-
-/** 待消费的推荐卡片 id。 */
-export function pendingCards(): string[] {
-  return pending
-}
-
-/** 推荐卡片已消费：清内存与存档，防止重挂载时再覆盖用户手动取消的选择。 */
-export function consumePendingCards(): void {
-  if (pending.length === 0) return
-  pending = []
-  patchReverseSnapshot({ pendingCards: [] })
 }
 
 /** 供自检断言：把执行体复位成空态（只在测试里用）。 */
 export function resetRunForTests(next: RunState = { kind: 'idle' }): void {
   inflight?.abort()
   inflight = undefined
-  pending = []
   emit(next)
 }
 
 /** 把「落盘结果」直接写进存档（供自检构造现场用）。 */
 export function seedRunForTests(result: ReverseSnapshotResult | null): void {
   saveReverseSnapshot({
-    version: 1,
+    version: REVERSE_SNAPSHOT_VERSION,
     options: loadReverseSnapshot().options,
     result,
     meta: loadReverseSnapshot().meta,
     hasImage: loadReverseSnapshot().image !== '',
     inflight: null,
     error: null,
-    pendingCards: [],
     updatedAt: Date.now(),
   })
 }

@@ -23,7 +23,6 @@ import {
   renderL0,
   renderL1,
   renderL2Layer,
-  renderL2b,
   renderL3,
   renderL4,
   renderL5,
@@ -73,7 +72,6 @@ export async function composeSystem(options: ReverseOptions): Promise<SystemBund
     renderL1(delta),
     renderL2Layer(renderL2(delta, options)),
     renderL3(delta),
-    await renderL2b(),
     renderL4(skill),
     renderL5(dialectOf(options)),
   ]

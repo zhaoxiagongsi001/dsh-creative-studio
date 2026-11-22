@@ -476,6 +476,38 @@ checkContains(reversePane, '>NSFW<', '反推：NSFW 仍在首屏')
 checkNotContains(reversePane, '服饰图', '反推：不再有「服饰图」上传槽（2026-11-16 删除）')
 checkNotContains(reversePane, '姿态图', '反推：不再有「姿态图」上传槽（2026-11-16 删除）')
 
+// ------------------------------------------------------- 建议卡行（2026-11-22 修）
+//
+// 老板当天两条：①「＋7」点不开 —— 人像套 12 张里后 7 张在界面上永远选不到；
+// ② 启动别预勾卡，需要时他自己勾。断言落在源码与 CSS 上：卡片库是异步拉的，
+// 静态渲染那一行还是「卡片库加载中…」，抓不到真按钮。
+{
+  const reverseSrc = readFileSync(path.join(root, 'src', 'client', 'ReversePane.tsx'), 'utf8')
+  const runnerSrc = readFileSync(path.join(root, 'src', 'client', 'reverse-runner.ts'), 'utf8')
+  const reverseCssSrc = readFileSync(path.join(root, 'src', 'client', 'reverse.module.css'), 'utf8')
+  /** 人像套那样的 12 张卡（折叠后 7 张要能展开出来）。 */
+  const group12 = Array.from({ length: 12 }, (_, index) => ({ id: `c${index}`, name: `卡${index}`, why: '' }))
+
+  check('建议：折叠只露前 5 张（CARD_PREVIEW）',
+    clientExports.CARD_PREVIEW === 5
+    && clientExports.visibleSuggestedCards(group12, [], false).length === 5)
+  check('建议：「＋N」的可点按钮在（点了展开、再点收起）',
+    /onClick=\{\(\) => setCardsExpanded\(\(open\) => !open\)\}/u.test(reverseSrc)
+    && /cardsExpanded \? '收起' : `＋\$\{moreCount\}`/u.test(reverseSrc))
+  const collapsedWithPick = clientExports.visibleSuggestedCards(group12, [{ name: '卡9' }], false)
+  check('建议：折叠时已勾选的卡也露出来（勾了就得看得见、取消得掉）',
+    collapsedWithPick.length === 6 && collapsedWithPick.some((card) => card.name === '卡9'))
+  check('建议：展开 = 全套 12 张；折叠时「＋N」= 没露出的 12-5=7',
+    clientExports.visibleSuggestedCards(group12, [], true).length === 12
+    && group12.length - clientExports.visibleSuggestedCards(group12, [], false).length === 7)
+  check('建议：换套组时收起展开态（＋N 是另一套的数字）',
+    /setCardsExpanded\(false\)/u.test(reverseSrc))
+  check('建议：「＋N」用虚线边区分「动作」与「选项」',
+    /\.ccMore \{[^}]*border-style:\s*dashed/u.test(reverseCssSrc))
+  check('建议：不再自动勾选推荐卡（2026-11-22 老板要求）',
+    !/consumePendingCards|pendingCards\(\)/u.test(reverseSrc) && !/consumePendingCards|pendingCards\(\)/u.test(runnerSrc))
+}
+
 // ------------------------------------------------------------------ 批二：生图参考图槽角色标签（需求 FR-7.3 / §6.3）
 //
 // 反推交接过来 referenceSlots 时，槽位要标「1 面部 / 2 服装」，并给出一行分工说明。

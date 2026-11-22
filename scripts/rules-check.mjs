@@ -77,13 +77,13 @@ console.log('\n—— 分层顺序与预算 ——')
 const { LAYER_ORDER, LAYER_BUDGETS, SYSTEM_CHAR_LIMIT } = mod
 
 /** 预算表本身也要钉死：有人为了「让断言变绿」悄悄放宽预算，这里当场红。 */
-const EXPECTED_BUDGETS = { L0: 600, L1: 500, L2: 3000, L3: 400, L2b: 1600, L4: 2800, L5: 800 }
+const EXPECTED_BUDGETS = { L0: 600, L1: 500, L2: 3000, L3: 400, L4: 2800, L5: 800 }
 check(
-  '预算表与需求一致（L2b 按 2026-11-16 老板拍板 1600）',
+  '预算表与需求一致（L2b 卡片库 2026-11-22 已删，不再有这一层）',
   JSON.stringify(LAYER_BUDGETS) === JSON.stringify(EXPECTED_BUDGETS),
   JSON.stringify(LAYER_BUDGETS),
 )
-check('层顺序：L0 < L1 < L2 < L3 < L2b < L4 < L5', LAYER_ORDER.join(',') === 'L0,L1,L2,L3,L2b,L4,L5', LAYER_ORDER.join(','))
+check('层顺序：L0 < L1 < L2 < L3 < L4 < L5', LAYER_ORDER.join(',') === 'L0,L1,L2,L3,L4,L5', LAYER_ORDER.join(','))
 check('全局上限 9500 字符', SYSTEM_CHAR_LIMIT === 9500, String(SYSTEM_CHAR_LIMIT))
 
 const bundles = []
@@ -226,6 +226,12 @@ const withCards = build({
 contains(withCards, '**只**改写 2-Style 与 5-Scene lighting 两段', '卡片：只允许改 2/5 段')
 contains(withCards, '不得碰 1 段与 6 段', '卡片：明令不许碰身份锁段')
 contains(withCards, '暖调自然光自画面左侧窗户 45° 斜入', '卡片：片段进了指令')
+// 2026-11-22 实测踩过：卡片口径被当成「原图事实」写进第 6 段（"原图光源就是左侧 45° 暖阳"），
+// 与「必须保留原图光源」自相矛盾。这条硬约束要求模型只把卡片写成「允许的改动」。
+contains(withCards, '不是原图的属性', '卡片：卡片说的是「要改成什么样」，不是原图属性')
+contains(withCards, '不得把卡片里的光源方向、色温、色调当成原图事实引用', '卡片：禁止把卡片口径当原图事实引用')
+contains(withCards, '卡片带来的变化只能在第 6 段写成「允许的改动」', '卡片：卡片效果只能写成「允许的改动」')
+lacks(build({ person: 'A1' }), '不是原图的属性', '不勾卡时这段禁令不该出现（省 token）')
 
 console.log('\n—— L2 NSFW 三档 ——')
 const l1 = build({ person: 'none', nsfw: 'L1' })
@@ -573,25 +579,27 @@ const replaceOverrides = overridesFor('replace', [{ dimension: 'face', mark: 'RE
 check('替换模式吊销「复刻语言」', replaceOverrides.some((item) => item.skillEntry.includes('复刻语言')))
 check('面部 REPLACE 时吊销 1-Subject 面部小节', replaceOverrides.some((item) => item.skillEntry.includes('面部小节')))
 
-// ============================================================ 八、L2b 卡片库（去掉 why，压到 1600 内）
+// ============================================================ 八、卡片库层已删（2026-11-22）
 
-console.log('\n—— L2b 卡片库 ——')
-const cardsLayer = bundles[0].bundle.layers.find((layer) => layer.id === 'L2b')
-check('卡片库层存在且非空', cardsLayer !== undefined && cardsLayer.body.length > 0)
-check(`卡片库 ≤ 1600 字符（实测 ${cardsLayer?.chars}）`, (cardsLayer?.chars ?? 0) <= 1600, String(cardsLayer?.chars))
-const catalog = JSON.parse(readFileSync(path.join(root, 'data', 'suggestion-cards.json'), 'utf8'))
-const allCards = catalog.flatMap((group) => group.cards)
-const missingIds = allCards.filter((card) => !(cardsLayer?.body ?? '').includes(card.id))
-check(`卡片库含全部 ${allCards.length} 张卡的 id`, missingIds.length === 0, missingIds.slice(0, 3).map((card) => card.id).join(','))
-const whyLeak = allCards.filter((card) => card.why.length > 8 && (cardsLayer?.body ?? '').includes(card.why))
-check('卡片库不带 why（瘦身）', whyLeak.length === 0, whyLeak.slice(0, 2).map((card) => card.id).join(','))
+console.log('\n—— 卡片库层（已下线）——')
+// 老板 2026-11-22 拍板：推荐不再被界面消费，那层 1500 字符每次反推都在白烧，删掉。
+// 断言两头都钉住：system 里没有这层、也没有任何卡片 id —— 谁想加回来就会当场红。
+const allCardIds = JSON.parse(readFileSync(path.join(root, 'data', 'suggestion-cards.json'), 'utf8'))
+  .flatMap((group) => group.cards)
+  .map((card) => card.id)
+check('system 里没有 L2b 层', !bundles.some(({ bundle }) => bundle.text.includes('【L2b ')))
+check('system 里不含任何卡片 id（卡片库不再喂给模型）', !allCardIds.some((id) => bundles[0].bundle.text.includes(id)),
+  allCardIds.filter((id) => bundles[0].bundle.text.includes(id)).slice(0, 3).join(','))
+check(`system 总长 ≤ 9500 且明显瘦身（实测 ${bundles[0].bundle.text.length} 字符，删层前约 9400）`,
+  bundles[0].bundle.text.length <= 9500 && bundles[0].bundle.text.length < 8200,
+  String(bundles[0].bundle.text.length))
 
 // ============================================================ 九、L5 输出协议
 
 console.log('\n—— L5 输出协议 ——')
 const l5 = bundles[0].bundle.layers.find((layer) => layer.id === 'L5').body
 contains(l5, '类型：<大类 · 细类>', 'L5：类型行')
-contains(l5, '卡片：<从卡片库里挑 2-4 个 id', 'L5：卡片行')
+check('L5：不再要求「卡片：」行（协议 v3）', !l5.includes('卡片：'), l5.slice(0, 60))
 for (const heading of ['# 0 - 任务目标', '# 1 - 主体', '# 2 - 风格', '# 3 - 镜头与构图', '# 4 - 场景元素与环境', '# 5 - 场景光照与影调', '# 6 - 约束条件']) {
   contains(l5, heading, `L5：${heading} 标题`)
 }

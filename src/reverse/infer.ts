@@ -1,15 +1,18 @@
 /**
- * 本地推断层：模型没按协议给元信息时，用**纯本地规则**补出「图片类型」与「推荐卡片」。
+ * 本地推断层：模型没按协议给类型行时，用**纯本地规则**补出「图片类型」。
  *
- * 为什么需要它：实测（2026-11-07）默认模型 `qwen3.8-max` 会把 system 里的 MET​A 块
- * **整块忽略**，只输出六段正文。没有兜底的话，判定行永远显示目标方言、建议卡片
- * 永远不勾 —— 界面看起来像坏了，其实是模型没守约定。
+ * 为什么需要它：实测（2026-11-07）默认模型 `qwen3.8-max` 会把 system 里的元信息
+ * **整块忽略**，只输出六段正文。没有兜底的话，判定行永远显示目标方言 ——
+ * 界面看起来像坏了，其实是模型没守约定。
+ *
+ * 2026-11-22 收缩：原来这里还负责「推荐卡片」的本地匹配（`matchCards`），
+ * 界面不再消费推荐之后一并删掉，现在只剩类型推断。
  *
  * 设计原则：
  *   · **只做加分，不做判断**。推断结果一定带 `source: 'inferred'`，界面会标明「本地推断」，
  *     不冒充模型判定。
  *   · 全部是纯函数（不读盘、不联网），可以离线断言。
- *   · 宁可少给，不要瞎给：分数不够就返回空数组。
+ *   · 宁可少给，不要瞎给：分数不够就返回空串。
  */
 
 /** 推断来源：模型给的，还是本地算的。 */
@@ -54,71 +57,4 @@ export function inferType(text: string): string {
   }
   // 至少命中两个强词（或等价的分数）才认，避免「一张图里有个猫」被判成宠物
   return best.score >= 4 ? best.type : ''
-}
-
-/** 卡片（只取匹配要用的字段）。 */
-export interface MatchableCard {
-  id: string
-  name: string
-  why: string
-  promptFragment?: string
-  /** 所属分组类型（portrait / product / …），组匹配时给加分。 */
-  group?: string
-}
-
-/** 分组类型 ↔ 推断类型的对应关系。 */
-const GROUP_OF_TYPE: Array<{ prefix: string; group: string }> = [
-  { prefix: '人像', group: 'portrait' },
-  { prefix: '产品', group: 'product' },
-  { prefix: '海报', group: 'poster' },
-  { prefix: '风景', group: 'landscape' },
-  { prefix: '插画', group: 'illustration' },
-]
-
-/**
- * 按正文关键词匹配推荐卡片。
- *
- * 打分规则（简单但可解释）：
- *   · 卡片名命中正文 → +6（名字是这张卡的代表词，命中最有说服力）
- *   · 卡片 fragment 里的词命中正文 → 每个 +1（最多算 6 个）
- *   · 卡片所在分组与推断类型一致 → +3
- *   · 总分 ≤ 0 的丢弃；最多返回 4 张。
- *
- * @param text - 六段正文。
- * @param cards - 卡片库（扁平数组）。
- * @param inferredType - `inferType()` 的结果，用于加分。
- * @returns 推荐卡片 id（按分数降序）。
- */
-export function matchCards(text: string, cards: MatchableCard[], inferredType = ''): string[] {
-  if (typeof text !== 'string' || text.trim() === '' || cards.length === 0) return []
-  const scored: Array<{ id: string; score: number }> = []
-
-  for (const card of cards) {
-    let score = 0
-    if (card.name !== '' && text.includes(card.name)) score += 6
-
-    const fragment = card.promptFragment ?? ''
-    if (fragment !== '') {
-      // 从 fragment 里取 2–4 字的中文片段当特征词，看正文里有没有
-      const tokens = fragment.split(/[，、；：。\s（）()]+/).filter((token) => token.length >= 2 && token.length <= 6)
-      let hits = 0
-      for (const token of tokens) {
-        if (hits >= 6) break
-        if (text.includes(token)) hits += 1
-      }
-      score += hits
-    }
-
-    if (inferredType !== '' && card.group !== undefined) {
-      const mapped = GROUP_OF_TYPE.find((item) => inferredType.startsWith(item.prefix))
-      if (mapped !== undefined && mapped.group === card.group) score += 3
-    }
-
-    if (score > 0) scored.push({ id: card.id, score })
-  }
-
-  return scored
-    .sort((left, right) => right.score - left.score)
-    .slice(0, 4)
-    .map((item) => item.id)
 }

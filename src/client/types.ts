@@ -656,10 +656,6 @@ export interface ReverseResult {
   type?: string
   /** 类型来源：模型判定 / 本地推断 / 都没有。界面据此标注，不冒充模型结论。 */
   typeSource?: 'model' | 'inferred' | 'none'
-  /** 推荐的卡片 id（预勾选用）。 */
-  recommendedCards?: string[]
-  /** 卡片推荐的来源。 */
-  cardsSource?: 'model' | 'inferred' | 'none'
   /** 输出协议的降级说明（解析时发现模型没守格式才会出现）。 */
   warnings?: string[]
   /**

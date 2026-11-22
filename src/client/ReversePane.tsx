@@ -16,8 +16,6 @@ import { createHttpBackend } from './api.ts'
 import {
   cancelReverse,
   clearRun,
-  consumePendingCards,
-  pendingCards,
   runnerState,
   startReverse,
   subscribeRunner,
@@ -37,7 +35,7 @@ import type { ActiveModelResult, Backend, ReferenceSlotPlan, ReverseCard, Revers
 import { PARAM_NOTE_GROUPS, activeNotes, type ActiveNote, type ParamNoteGroupId } from '../shared/param-notes.ts'
 import { clothingIssue, poseSelectable, optionsOf, defaultOf, personOf, clothingOf, poseOf, redrawOf, lockStrengthOf, nsfwOf, dialectOf } from '../reverse/spec.ts'
 import { buildDelta, referenceHintText } from '../reverse/delta.ts'
-import { advancedSummary } from './reverse-ui.ts'
+import { advancedSummary, CARD_PREVIEW, visibleSuggestedCards } from './reverse-ui.ts'
 
 /** 后端单例（整个面板共用一份，避免每次渲染重建）。 */
 const backend: Backend = createHttpBackend()
@@ -247,6 +245,8 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
   const [groups, setGroups] = useState<ReverseCardGroup[]>([])
   const [groupsNote, setGroupsNote] = useState<string | undefined>(undefined)
   const [groupIndex, setGroupIndex] = useState(0)
+  /** 「建议」行是否展开这一套的全部卡片（默认只露前 {@link CARD_PREVIEW} 张）。 */
+  const [cardsExpanded, setCardsExpanded] = useState(false)
   /**
    * 当前 DSH 配置的**聊天模型**（反推要用它做多模态读图）。
    * `undefined` = 还在探测；`ok:false` = 拿不到，此时反推按钮禁用并说明原因。
@@ -407,27 +407,12 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
   }, [run, refreshActiveModel])
 
   /**
-   * 消费模型预勾选的推荐卡片。
+   * 这里**故意没有**「消费模型推荐卡片」的 effect（2026-11-22 删）。
    *
-   * 执行体把卡片 id 存在执行体状态 / 存档里（切走也留得住），这里映射成卡片对象
-   * 塞进参数，然后立刻清掉标记 —— 否则每次重挂载都会把用户手动取消的卡片又勾回来。
+   * 旧行为：反推结束后把模型/本地推断推荐的卡片自动塞进参数（等于替用户勾选）。
+   * 老板要求「启动去掉默认，需要时我自己勾选」——现在建议行不预选任何卡，
+   * 卡片只来自用户自己点；推荐 id 仍随响应回来，但界面不再消费。
    */
-  useEffect(() => {
-    const ids = pendingCards()
-    if (run.kind !== 'done' || ids.length === 0 || groups.length === 0) return
-    const byId = new Map<string, ReverseCard>()
-    for (const group of groups) for (const card of group.cards) byId.set(card.id, card)
-    const picked = ids
-      .map((id) => byId.get(id))
-      .filter((card): card is ReverseCard => card !== undefined)
-      .map((card) => ({
-        name: card.name,
-        why: card.why,
-        ...card.promptFragment === undefined ? {} : { fragment: card.promptFragment },
-      }))
-    if (picked.length > 0) setOptions((current) => ({ ...current, cards: picked }))
-    consumePendingCards()
-  }, [run, groups])
 
   const setOpt = useCallback(<K extends keyof ReverseOptions>(key: K, value: ReverseOptions[K]) => {
     // 记一下「刚动了哪组」：参数影响条把它排到第一行 —— 选哪个就先看到哪个的解释。
@@ -577,6 +562,14 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
   const selectedLocks = options.locks ?? []
   const selectedCards = options.cards ?? []
   const activeGroup = groups[groupIndex]
+  /**
+   * 建议行当前实际露出来的卡片（折叠 = 前 {@link CARD_PREVIEW} 张 + 已勾选的卡）。
+   * 派生规则在 `reverse-ui.ts`，那边有离线断言。
+   */
+  const groupCards = activeGroup?.cards ?? []
+  const shownCards = visibleSuggestedCards(groupCards, selectedCards, cardsExpanded)
+  /** 折叠态下还没露出来的张数（「＋N」上的数字）。 */
+  const moreCount = groupCards.length - shownCards.length
 
   /**
    * 参数影响说明（老板 2026-11-16 截图 ②）。
@@ -1048,14 +1041,21 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
             <span className={styles.cl}>建议</span>
             {groups.length > 1 && (
               <span className={styles.sel}>
-                <select value={groupIndex} onChange={(event) => setGroupIndex(Number(event.target.value))}>
+                <select
+                  value={groupIndex}
+                  onChange={(event) => {
+                    setGroupIndex(Number(event.target.value))
+                    // 换套组就收起：新一套的「＋N」是另一个数字，留着展开状态反而更乱。
+                    setCardsExpanded(false)
+                  }}
+                >
                   {groups.map((group, index) => (
                     <option key={group.type} value={index}>{group.label}</option>
                   ))}
                 </select>
               </span>
             )}
-            {(activeGroup?.cards ?? []).slice(0, 5).map((card) => (
+            {shownCards.map((card) => (
               <button
                 key={card.id}
                 type="button"
@@ -1066,10 +1066,15 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
                 {card.name}
               </button>
             ))}
-            {(activeGroup?.cards.length ?? 0) > 5 && (
-              <span className={`${styles.cc} ${styles.ccMore}`} title={`这一套还有 ${(activeGroup?.cards.length ?? 0) - 5} 张`}>
-                ＋{(activeGroup?.cards.length ?? 0) - 5}
-              </span>
+            {(moreCount > 0 || cardsExpanded) && (
+              <button
+                type="button"
+                className={`${styles.cc} ${styles.ccMore}`}
+                title={cardsExpanded ? '只留前 5 张' : `展开这一套全部 ${groupCards.length} 张`}
+                onClick={() => setCardsExpanded((open) => !open)}
+              >
+                {cardsExpanded ? '收起' : `＋${moreCount}`}
+              </button>
             )}
             {groups.length === 0 && (
               <span className={styles.hintText}>

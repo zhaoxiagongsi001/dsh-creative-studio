@@ -25,7 +25,7 @@ import { composeSystem, diagnose, SYSTEM_CHAR_LIMIT } from './compose.ts'
 import type { ReverseOptions } from './spec.ts'
 import { referenceHintText, referenceLabels, referencePlanText } from './delta.ts'
 import { parseReverseOutput } from './protocol.ts'
-import { inferType, matchCards, type MatchableCard } from './infer.ts'
+import { inferType } from './infer.ts'
 
 /** 反推请求体上限：一张 4K JPEG 的 base64 约 8–12 MB，32 MB 足够宽松。 */
 const REVERSE_BODY_BYTES = 32 * 1024 * 1024
@@ -140,36 +140,6 @@ export function decodeDataUrl(
   }
 }
 
-
-/** 卡片库（本地推断兜底要用；读不到返回空数组）。 */
-async function loadCatalogCards(): Promise<MatchableCard[]> {
-  const file = path.join(pluginRoot(), 'data', 'suggestion-cards.json')
-  const raw = await readFileSafe(file)
-  if (raw === '') return []
-  try {
-    const groups = JSON.parse(raw) as Array<{ type: string; cards: Array<{ id: string; name: string; why: string; promptFragment?: string }> }>
-    if (!Array.isArray(groups)) return []
-    const flat: MatchableCard[] = []
-    for (const group of groups) {
-      if (!Array.isArray(group.cards)) continue
-      for (const card of group.cards) {
-        flat.push({ id: card.id, name: card.name, why: card.why, ...card.promptFragment === undefined ? {} : { promptFragment: card.promptFragment }, group: group.type })
-      }
-    }
-    return flat
-  } catch {
-    return []
-  }
-}
-
-/** 读文件，失败返回空串。 */
-async function readFileSafe(file: string): Promise<string> {
-  try {
-    return await readFile(file, 'utf8')
-  } catch {
-    return ''
-  }
-}
 
 /** 错误消息安全化。 */
 function messageOf(error: unknown): string {
@@ -479,7 +449,7 @@ export async function handleReverse(ctx: ReverseContext | readonly ReverseContex
     return
   }
 
-  // 按输出协议切开：两行元信息（类型 / 卡片）+ 六段正文
+  // 按输出协议切开：类型行 + 六段正文（「卡片：」行 2026-11-22 已下线，见 protocol.ts）
   const parsed = parseReverseOutput(text)
   if (parsed.warnings.length > 0) {
     hostLog('warn', `反推输出协议降级：${parsed.warnings.join('；')}`)
@@ -487,26 +457,16 @@ export async function handleReverse(ctx: ReverseContext | readonly ReverseContex
 
   const body = parsed.text
 
-  // 模型没给元信息时，用**本地推断**补齐（否则判定行与卡片预勾选永远是空）
+  // 模型没给类型行时，用**本地推断**补齐（否则判定行永远显示目标方言）
   let type = parsed.type
   let typeSource: 'model' | 'inferred' | 'none' = type !== '' ? 'model' : 'none'
-  let cards = parsed.cards
-  let cardsSource: 'model' | 'inferred' | 'none' = cards.length > 0 ? 'model' : 'none'
 
-  if (type === '' || cards.length === 0) {
+  if (type === '') {
     try {
-      const inferredType = type === '' ? inferType(body) : type
-      if (type === '' && inferredType !== '') {
+      const inferredType = inferType(body)
+      if (inferredType !== '') {
         type = inferredType
         typeSource = 'inferred'
-      }
-      if (cards.length === 0) {
-        const catalog = await loadCatalogCards()
-        const matched = matchCards(body, catalog, type)
-        if (matched.length > 0) {
-          cards = matched
-          cardsSource = 'inferred'
-        }
       }
     } catch (error) {
       hostLog('warn', '本地推断失败（不影响正文）：', messageOf(error))
@@ -520,8 +480,6 @@ export async function handleReverse(ctx: ReverseContext | readonly ReverseContex
     chars: body.length,
     type,
     typeSource,
-    recommendedCards: cards,
-    cardsSource,
     warnings: parsed.warnings,
     provider: route.provider,
     model: route.model,

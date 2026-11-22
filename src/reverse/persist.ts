@@ -82,8 +82,13 @@ export const STUDIO_MODE_KEY = 'dsh-creative.studio.mode.v1'
  * 「只换脸 / 锁脸强 / 锁 6 项 / 重绘保守」。老板要求「打开面板就是这套」，
  * 所以旧存档里的参数**一次性丢弃重置**（正文、源图、结果照常保留）——
  * 否则用户看到的还是上次手动选的那套，默认值改了等于没改。
+ *
+ * `3`（2026-11-22）：**去掉「建议卡自动勾选」**。老板要求「启动去掉默认，需要时我自己勾选」，
+ * 于是反推回来自动勾上模型推荐卡的那套机制（存档里的 `pendingCards` 待消费标记）整体删除；
+ * 版本号跟着 +1，让历史存档里被自动勾上的卡片随参数重置一次性清掉 ——
+ * 否则他升级后打开面板仍然看到几张自己没点过的卡亮着，等于没改。
  */
-export const REVERSE_SNAPSHOT_VERSION = 2
+export const REVERSE_SNAPSHOT_VERSION = 3
 
 /** 正文长度上限（与 `draft-store.ts` 的 `MAX_DRAFT_PROMPT` 同口径）。 */
 export const MAX_SNAPSHOT_TEXT = 20000
@@ -105,7 +110,7 @@ export const MAX_IMAGE_CHARS = 2_000_000
 /** 超过这个长度先二次压缩再存（客户端侧做，见 `ReversePane.tsx` 的 `persistImage`）。 */
 export const MAX_IMAGE_SOFT_CHARS = 900_000
 
-/** 类型 / 卡片推荐的来源，与 `RunState` 里同名字段一致。 */
+/** 类型来源（模型判定 / 本地推断 / 都没有），与 `RunState` 里同名字段一致。 */
 export type SnapshotSource = 'model' | 'inferred' | 'none'
 /** 面板模式。 */
 export type StudioMode = 'word' | 'image'
@@ -116,7 +121,6 @@ export interface ReverseSnapshotResult {
   chars: number
   type: string
   typeSource: SnapshotSource
-  cardsSource: SnapshotSource
   provider: string
   model: string
   elapsedMs: number
@@ -158,8 +162,6 @@ export interface ReverseSnapshot {
   inflight: { startedAt: number } | null
   /** 上次失败的信息；成功一次后清空。 */
   error: ReverseFailure | null
-  /** 模型推荐、但界面还没消费掉的卡片 id（消费后立刻清空，避免反复覆盖用户手动取消的选择）。 */
-  pendingCards: string[]
   updatedAt: number
 }
 
@@ -171,7 +173,6 @@ export interface LoadedReverse {
   meta: ReverseSnapshotMeta | null
   inflight: { startedAt: number } | null
   error: ReverseFailure | null
-  pendingCards: string[]
 }
 
 /**
@@ -373,7 +374,6 @@ function coerceResult(raw: unknown): ReverseSnapshotResult | null {
     chars: intOf(source.chars, MAX_SNAPSHOT_TEXT) || text.length,
     type: textOf(source.type, 60),
     typeSource: sourceOf(source.typeSource),
-    cardsSource: sourceOf(source.cardsSource),
     provider: textOf(source.provider, 80),
     model: textOf(source.model, 120),
     elapsedMs: intOf(source.elapsedMs, 3_600_000),
@@ -412,18 +412,6 @@ function coerceFailure(raw: unknown): ReverseFailure | null {
   }
 }
 
-/** 收敛待消费的推荐卡片 id。 */
-function coercePendingCards(raw: unknown): string[] {
-  if (!Array.isArray(raw)) return []
-  const out: string[] = []
-  for (const item of raw) {
-    if (out.length >= MAX_SNAPSHOT_CARDS) break
-    const id = textOf(item, 80).trim()
-    if (id !== '') out.push(id)
-  }
-  return out
-}
-
 /**
  * 把任意来源收敛成一份快照。
  * @param raw - 存储里读出来的值（可能是旧版本、手改或别的东西）。
@@ -435,7 +423,7 @@ export function coerceReverseSnapshot(raw: unknown): ReverseSnapshot | undefined
   /**
    * 版本迁移（见 {@link REVERSE_SNAPSHOT_VERSION} 的注释）。
    *
-   * 只重置**参数**：正文、结果、尺寸、中断态、待消费卡片都照常恢复 ——
+   * 只重置**参数**：正文、结果、尺寸、中断态都照常恢复 ——
    * 默认值换了而正文丢了，等于每次升级都把用户刚反推出来的东西清空。
    */
   const stale = source.version !== REVERSE_SNAPSHOT_VERSION
@@ -445,11 +433,10 @@ export function coerceReverseSnapshot(raw: unknown): ReverseSnapshot | undefined
     result: coerceResult(source.result),
     meta: coerceMeta(source.meta),
     hasImage: boolOf(source.hasImage, false),
-    // 三个是 2026-11-08 新增：中断标记、失败信息、待消费的推荐卡片。
-    // 旧存档没有这些键 → 分别收敛成 null / null / []，行为与改动前一致。
+    // 两个是 2026-11-08 新增：中断标记、失败信息。
+    // 旧存档没有这些键 → 分别收敛成 null / null，行为与改动前一致。
     inflight: coerceInflight(source.inflight),
     error: coerceFailure(source.error),
-    pendingCards: coercePendingCards(source.pendingCards),
     updatedAt: intOf(source.updatedAt, 8.64e15),
   }
 }
@@ -558,7 +545,7 @@ export function saveReverseImage(value: string | null): boolean {
 
 /**
  * 挂载时一次性读回全部可恢复内容。
- * @returns 图 + 参数 + 结果 + 尺寸 + 中断/失败/待消费卡片（没有存档时给默认值，绝不抛）。
+ * @returns 图 + 参数 + 结果 + 尺寸 + 中断/失败信息（没有存档时给默认值，绝不抛）。
  */
 export function loadReverseSnapshot(): LoadedReverse {
   const image = loadReverseImage()
@@ -571,7 +558,6 @@ export function loadReverseSnapshot(): LoadedReverse {
       meta: null,
       inflight: null,
       error: null,
-      pendingCards: [],
     }
   }
   return {
@@ -581,7 +567,6 @@ export function loadReverseSnapshot(): LoadedReverse {
     meta: snapshot.meta,
     inflight: snapshot.inflight,
     error: snapshot.error,
-    pendingCards: snapshot.pendingCards,
   }
 }
 
@@ -600,7 +585,6 @@ export function saveReverseSnapshot(snapshot: ReverseSnapshot): boolean {
       hasImage: false,
       inflight: null,
       error: null,
-      pendingCards: [],
       updatedAt: 0,
     },
     version: REVERSE_SNAPSHOT_VERSION,
@@ -630,7 +614,6 @@ export function emptyReverseSnapshot(): ReverseSnapshot {
     hasImage: false,
     inflight: null,
     error: null,
-    pendingCards: [],
     updatedAt: 0,
   }
 }
@@ -640,7 +623,7 @@ export function emptyReverseSnapshot(): ReverseSnapshot {
  *
  * 为什么需要「读-改-写」而不是各自整份覆盖（2026-11-08）：这份快照有**两个写者**——
  *   · 面板组件写 `options` / `meta` / `hasImage`（用户改参数时）；
- *   · 反推执行体写 `inflight` / `result` / `error` / `pendingCards`（跑完时）。
+ *   · 反推执行体写 `inflight` / `result` / `error`（跑完时）。
  * 面板可能在跑完那一刻**已经卸载**，于是执行体必须能自己落盘；两边若都整份覆盖，
  * 谁后写谁就把对方的字段抹回旧值（表现为「参数被改回默认」或「结果凭空消失」）。
  * @param patch - 要覆盖的字段。

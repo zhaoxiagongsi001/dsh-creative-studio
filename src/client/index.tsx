@@ -103,3 +103,5 @@ export { Composer } from './Composer.tsx'
 // （生图面板在静态渲染时没有历史条目，走不到那个分支）。
 export { HistoryFacts, HistoryStrip, ResultStage } from './ResultStage.tsx'
 export { createHttpBackend, ROUTES } from './api.ts'
+/** 单独导出给 `scripts/render-check.mjs`：断言「建议」行的折叠/展开是纯算术，不靠人点。 */
+export { CARD_PREVIEW, visibleSuggestedCards } from './reverse-ui.ts'

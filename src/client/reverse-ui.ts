@@ -83,3 +83,36 @@ export function advancedSummary(options: ReverseOptions): string {
 export function labelOf(group: GroupId, id: string): string {
   return optionsOf(group).find((option) => option.id === id)?.label ?? id
 }
+
+/**
+ * 「建议」行折叠时先露几张卡，其余走「＋N」展开。
+ *
+ * 2026-11-22 修：原先只渲染前 5 张，剩下 7 张只用一个 `<span>`「＋7」当提示 ——
+ * 它没有 onClick，等于人像套 12 张里后 7 张在界面上永远选不到。
+ */
+export const CARD_PREVIEW = 5
+
+/**
+ * 「建议」行此刻该露出哪些卡。
+ *
+ * 折叠 = 前 {@link CARD_PREVIEW} 张 **加**已勾选的卡：勾了却看不见，用户既
+ * 确认不了也取消不掉（他勾的卡可能正排在折叠区里）。
+ *
+ * 抽成纯函数是为了能离线断言（render-check），不必起浏览器点一遍。
+ *
+ * @param cards - 当前套组的全部卡片（顺序即界面顺序）。
+ * @param selected - 已勾选的卡片（按 `name` 比对，跨套组共用同一条选中表）。
+ * @param expanded - 是否已点开「＋N」。
+ * @param preview - 折叠时先露几张，默认 {@link CARD_PREVIEW}。
+ * @returns 按原顺序排好的可见卡片。
+ */
+export function visibleSuggestedCards<T extends { name: string }>(
+  cards: readonly T[],
+  selected: readonly { name: string }[],
+  expanded: boolean,
+  preview: number = CARD_PREVIEW,
+): T[] {
+  if (expanded) return [...cards]
+  const picked = new Set(selected.map((item) => item.name))
+  return cards.filter((card, index) => index < preview || picked.has(card.name))
+}

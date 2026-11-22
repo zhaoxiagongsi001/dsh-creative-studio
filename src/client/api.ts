@@ -768,12 +768,6 @@ export function createHttpBackend(): Backend {
         ...typeof body.typeSource === 'string'
           ? { typeSource: body.typeSource as 'model' | 'inferred' | 'none' }
           : {},
-        ...typeof body.cardsSource === 'string'
-          ? { cardsSource: body.cardsSource as 'model' | 'inferred' | 'none' }
-          : {},
-        ...Array.isArray(body.recommendedCards)
-          ? { recommendedCards: body.recommendedCards.filter((item: unknown): item is string => typeof item === 'string') }
-          : {},
         ...Array.isArray(body.warnings)
           ? { warnings: body.warnings.filter((item: unknown): item is string => typeof item === 'string') }
           : {},

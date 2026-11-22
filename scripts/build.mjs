@@ -557,7 +557,7 @@ function emitHostBundle(entryId) {
     // 而不是旧实现那条永远命不中的路径」，以及图片 dataURL 的解码边界。
     'routeOf', 'activeModelOf', 'decodeDataUrl',
     // 反推输出协议解析（元信息 + 三版正文）：给 host-smoke 断言各种畸形输出都能降级。
-    'parseReverseOutput', 'inferType', 'matchCards',
+    'parseReverseOutput', 'inferType',
     // 规则拼装（纯函数）：给 rules-check 断言每种档位组合都拼出了规范要求的原文句子。
     'instructionsOf',
     // 反推 system 组装 + 技能状态（2026-11-16）：技能可配置化之后，rules-check 要在

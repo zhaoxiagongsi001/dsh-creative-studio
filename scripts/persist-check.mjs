@@ -162,7 +162,7 @@ equals('模式键名固定', STUDIO_MODE_KEY, 'dsh-creative.studio.mode.v1')
 const written = persist.saveReverseSnapshot({
   version: REVERSE_SNAPSHOT_VERSION,
   options: { ...defaultReverseOptions(), person: 'A2', locks: ['构图'] },
-  result: { text: '# 0 - 任务目标\n正文', chars: 12, type: '人像 · 写真', typeSource: 'model', cardsSource: 'model', provider: 'p', model: 'm', elapsedMs: 1234, warnings: [] },
+  result: { text: '# 0 - 任务目标\n正文', chars: 12, type: '人像 · 写真', typeSource: 'model', provider: 'p', model: 'm', elapsedMs: 1234, warnings: [] },
   meta: { width: 800, height: 600, aspect: '4:3' },
   hasImage: true,
   updatedAt: 1,
@@ -194,13 +194,28 @@ check('坏 JSON 没有结果', broken.result === null)
 store.set(REVERSE_STATE_KEY, JSON.stringify({
   version: 1,
   options: { person: 'A3', clothing: 'B2', locks: ['构图'] },
-  result: { text: '# 0 - 任务目标\n老正文', chars: 12, type: '', typeSource: 'none', cardsSource: 'none', provider: '', model: '', elapsedMs: 1, warnings: [] },
+  result: { text: '# 0 - 任务目标\n老正文', chars: 12, type: '', typeSource: 'none', provider: '', model: '', elapsedMs: 1, warnings: [] },
 }))
 const legacy = persist.loadReverseSnapshot()
 equals('版本 1 存档：参数重置为新默认', legacy.options.person, 'A1')
 equals('版本 1 存档：服装也回到默认 B1', legacy.options.clothing, 'B1')
 equals('版本 1 存档：锁定回到默认六项', legacy.options.locks, ['构图', '光线', '服装', '姿态', '背景', '色调'])
 equals('版本 1 存档：正文照样保住', legacy.result.text.startsWith('# 0 - 任务目标'), true)
+
+// 版本 2 存档（2026-11-18 那版）：那时反推结束会把模型/本地推断推荐的卡片**自动勾上**，
+// 存档里还留着 `pendingCards` 待消费标记。老板 2026-11-22 要求「启动去掉默认，需要时我自己勾选」，
+// 于是版本推到 3：参数（含 cards）一次性重置，历史自动勾的卡不该在他升级后继续亮着。
+equals('存档版本号（改它会清一次参数）', REVERSE_SNAPSHOT_VERSION, 3)
+store.set(REVERSE_STATE_KEY, JSON.stringify({
+  version: 2,
+  options: { person: 'A3', cards: [{ name: '暖阳胶感', why: '暖调窗光' }] },
+  result: null,
+  pendingCards: ['portrait-warm-film'],
+}))
+const v2 = persist.loadReverseSnapshot()
+equals('版本 2 存档：参数重置（历史自动勾的卡不再恢复）', v2.options.cards, [])
+equals('版本 2 存档：人物档也回默认', v2.options.person, 'A1')
+check('版本 2 存档：pendingCards 键被忽略（自动勾选机制已删）', v2.pendingCards === undefined)
 
 // 存储被禁用（隐私模式）
 const saved = globalThis.localStorage
@@ -231,7 +246,6 @@ const sampleResult = {
   chars: 12,
   type: '人像 · 写真',
   typeSource: 'model',
-  cardsSource: 'none',
   provider: 'p',
   model: 'm',
   elapsedMs: 1000,

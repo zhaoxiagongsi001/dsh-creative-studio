@@ -1,6 +1,6 @@
 /**
  * system 分层：L0 硬规则 → L1 任务契约 → L2 变更指令 → L3 冲突裁决 →
- * L2b 卡片库 → L4 技能背景 → L5 输出协议。
+ * L4 技能背景 → L5 输出协议。
  *
  * ## 位置即优先级
  *
@@ -8,17 +8,19 @@
  * 唯一的优先级声明只有 76 字符。模型读到的是「先让你描述清楚」，然后才是
  * 「这几项别写」—— 于是它按技能写，出图回到原图。
  *
- * 现在每一层都有**可见标记**（`【L1 任务契约】` 这种），既给模型看，也给断言看
- * （`rules-check` 断言顺序与预算，`golden-check` 逐字节比对）。
+ * ## 2026-11-22 删掉 L2b「卡片库」
+ *
+ * 那一层（实测 1502 字符）唯一的作用是让模型在结果开头多写一行「卡片：id,id」，
+ * 也就是**替用户猜他想用哪几张风格卡**。v0.4.8 起界面不再消费这份推荐
+ * （建议卡只由用户自己点），这 1502 字符就变成每次反推都要送的纯开销，
+ * 老板确认删掉。现在 system 只剩六层：默认档 + 技能已加载时实测 5394 字符
+ * （删层前约 6960，少 1566 字符 / 22.5%）。
  *
  * ## 预算
  *
  * 每层都有字符预算（需求 FR-5）。超预算**不是警告，是失败** —— 自检直接红，
  * 否则「system 悄悄胖回去」这件事永远不会有人发现（NFR-1）。
  */
-import { readFile } from 'node:fs/promises'
-import path from 'node:path'
-import { pluginRoot } from '../plugin-root.ts'
 import { protocolInstruction } from './protocol.ts'
 import { referencePlanText, dimensionOf, type Delta } from './delta.ts'
 import type { DimensionId } from './spec.ts'
@@ -28,13 +30,12 @@ import type { LayerId, SystemLayer } from './layers-types.ts'
 
 export type { LayerId, SystemLayer }
 
-/** 各层字符预算（需求 FR-5；L2b 由老板 2026-11-16 拍板从 1200 抬到 1600）。 */
+/** 各层字符预算（需求 FR-5）。 */
 export const LAYER_BUDGETS: Record<LayerId, number> = {
   L0: 600,
   L1: 500,
   L2: 3000,
   L3: 400,
-  L2b: 1600,
   L4: 2800,
   L5: 800,
 }
@@ -45,13 +46,12 @@ export const LAYER_TITLES: Record<LayerId, string> = {
   L1: '任务契约',
   L2: '变更指令',
   L3: '冲突裁决',
-  L2b: '卡片库',
   L4: '技能背景',
   L5: '输出协议',
 }
 
 /** system 里的层顺序（顺序即优先级，断言 1 就查它）。 */
-export const LAYER_ORDER: readonly LayerId[] = ['L0', 'L1', 'L2', 'L3', 'L2b', 'L4', 'L5']
+export const LAYER_ORDER: readonly LayerId[] = ['L0', 'L1', 'L2', 'L3', 'L4', 'L5']
 
 /** L4 的固定前置声明（需求 FR-5.4，逐字固定，别改）。 */
 export const SKILL_PREAMBLE =
@@ -138,32 +138,6 @@ export function renderL3(delta: Delta): SystemLayer {
   return layerOf('L3', lines.join('\n'))
 }
 
-/**
- * L2b：卡片库（60 张卡的 id + 名称，**去掉 why**）。
- *
- * why 是给人看的推荐理由，模型挑 id 只需要「id ↔ 名字」。去掉 why 从 4500 字符
- * 压到 1600 以内，是 system 瘦身最大的一刀（需求 FR-5）。
- */
-export async function renderL2b(): Promise<SystemLayer> {
-  const raw = await readTextOrEmpty(path.join(pluginRoot(), 'data', 'suggestion-cards.json'))
-  if (raw === '') return layerOf('L2b', '（卡片库不可用：只输出「卡片：无」）')
-  let groups: Array<{ type: string; label: string; cards: Array<{ id: string; name: string }> }>
-  try {
-    groups = JSON.parse(raw)
-  } catch {
-    return layerOf('L2b', '（卡片库解析失败：只输出「卡片：无」）')
-  }
-  if (!Array.isArray(groups)) return layerOf('L2b', '（卡片库格式不对：只输出「卡片：无」）')
-
-  const lines: string[] = ['可用卡片 id（挑推荐时只能从这里选，2–4 个）：']
-  for (const group of groups) {
-    if (!Array.isArray(group.cards) || group.cards.length === 0) continue
-    const cards = group.cards.map((card) => `${card.id} ${card.name}`).join('；')
-    lines.push(`〔${group.label}〕${cards}`)
-  }
-  return layerOf('L2b', lines.join('\n'))
-}
-
 /** L4：技能背景（前置固定声明 + 裁剪后的技能正文）。 */
 export function renderL4(skill: SkillBundle): SystemLayer {
   const body = skill.text === ''
@@ -175,15 +149,6 @@ export function renderL4(skill: SkillBundle): SystemLayer {
 /** L5：输出协议（收尾，模型对最近一条指令遵守率最高）。 */
 export function renderL5(dialect: string): SystemLayer {
   return layerOf('L5', protocolInstruction(dialect))
-}
-
-/** 读文件，失败返回空串。 */
-async function readTextOrEmpty(file: string): Promise<string> {
-  try {
-    return await readFile(file, 'utf8')
-  } catch {
-    return ''
-  }
 }
 
 /** 一层的渲染结果里带标记的正文（拼 system 用）。 */

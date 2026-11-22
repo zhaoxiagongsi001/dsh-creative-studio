@@ -208,13 +208,13 @@ check('decodeDataUrl：解出字节与媒体类型', decoded?.mediaType === 'ima
 check('decodeDataUrl：非图片 data URL 拒绝', mod.decodeDataUrl('data:text/plain;base64,aGk=') === undefined)
 check('decodeDataUrl：image/jpg 归一化成 image/jpeg', mod.decodeDataUrl('data:image/jpg;base64,aGk=')?.mediaType === 'image/jpeg')
 
-// -------------------------- 输出协议解析（两行元信息 + 六段正文，单版）
-// 2026-11-07 实测：JSON 块 + 三版标记的协议被模型整块忽略，改成两行纯文本。
-// 这里把「守格式 / 不守格式 / 只给一半 / 元信息混进正文」四种情况都钉住。
+// -------------------------- 输出协议解析（一行类型 + 六段正文，单版）
+// 2026-11-07 实测：JSON 块 + 三版标记的协议被模型整块忽略，改成纯文本元信息行。
+// 2026-11-22 协议 v3：删掉「卡片：」行（界面不再消费推荐卡），这里钉住四件事：
+// 守格式 / 不守格式 / 旧「卡片：」行被跳掉 / 元信息混进正文的兜底。
 
 const goodOutput = [
   '类型：人像 · 写真',
-  '卡片：portrait-warm-film, portrait-blue-hour',
   '',
   '# 0 - 任务目标',
   '复刻室内人像。',
@@ -223,31 +223,28 @@ const goodOutput = [
 ].join('\n')
 const parsedGood = mod.parseReverseOutput(goodOutput)
 check('协议：类型行被解析', parsedGood.type === '人像 · 写真', parsedGood.type)
-check('协议：卡片行解析出两个 id', parsedGood.cards.length === 2, parsedGood.cards.join(','))
 check('协议：正文从 # 0 开始（元信息已剥离）', parsedGood.text.startsWith('# 0 - 任务目标'), parsedGood.text.slice(0, 30))
-check('协议：正文里不残留元信息行', !parsedGood.text.includes('类型：') && !parsedGood.text.includes('卡片：'))
+check('协议：正文里不残留类型行', !parsedGood.text.includes('类型：'))
 check('协议：正常输出无降级警告', parsedGood.warnings.length === 0, parsedGood.warnings.join('；'))
+check('协议：解析结果不再带 cards 字段（协议 v3）', parsedGood.cards === undefined, JSON.stringify(parsedGood.cards))
 
 // 模型完全不守格式：只有正文
 const noMeta = mod.parseReverseOutput('# 0 - 任务目标\n一段正文')
 check('协议：没有元信息时正文完整保留', noMeta.text === '# 0 - 任务目标\n一段正文', noMeta.text.slice(0, 30))
 check('协议：没有元信息时 type 为空（交给本地推断）', noMeta.type === '')
-check('协议：没有元信息会记警告', noMeta.warnings.some((w) => w.includes('元信息')), noMeta.warnings.join('；'))
+check('协议：没有元信息会记警告', noMeta.warnings.some((w) => w.includes('类型行')), noMeta.warnings.join('；'))
 
-// 只有类型没有卡片
-const typeOnly = mod.parseReverseOutput('类型：产品 · 美妆\n\n# 0 - 任务目标\n正文')
-check('协议：只给类型时类型生效', typeOnly.type === '产品 · 美妆', typeOnly.type)
-check('协议：只给类型时卡片为空', typeOnly.cards.length === 0)
-check('协议：只给类型时正文完整', typeOnly.text.startsWith('# 0'), typeOnly.text.slice(0, 20))
+// 旧协议残留：模型还按老习惯写「卡片：…」行 —— 当元信息跳掉，既不解析也不进正文
+const legacyCards = mod.parseReverseOutput('类型：风景\n卡片：poster-bold-title、poster-gradient-bg\n\n# 0 - 任务目标\n正文一段足够长的话，用来避开「正文疑似被裁掉」的兜底判定。')
+check('协议：旧「卡片：」行被跳掉（协议 v3 已下线）',
+  legacyCards.text.startsWith('# 0 - 任务目标') && !legacyCards.text.includes('卡片'),
+  legacyCards.text.slice(0, 40))
+check('协议：旧「卡片：」行不产生 id 列表', legacyCards.cards === undefined)
 
-// 卡片写「无」
-const cardsNone = mod.parseReverseOutput('类型：风景\n卡片：无\n\n# 0 - 任务目标\n正文')
-check('协议：卡片写「无」时不产生垃圾 id', cardsNone.cards.length === 0, cardsNone.cards.join(','))
-
-// 元信息用英文冒号 / 中文逗号 / 顿号混排
-const looseMeta = mod.parseReverseOutput('Type: 海报 · 促销\nCards: poster-bold-title、poster-gradient-bg\n\n# 0 - 任务目标\n正文')
+// 元信息用英文冒号也能识别
+const looseMeta = mod.parseReverseOutput('Type: 海报 · 促销\nCards: poster-bold-title\n\n# 0 - 任务目标\n正文一段足够长的话，用来避开兜底判定。')
 check('协议：英文行首也能识别', looseMeta.type === '海报 · 促销', looseMeta.type)
-check('协议：中文顿号分隔也能拆开', looseMeta.cards.length === 2, looseMeta.cards.join(','))
+check('协议：英文 cards 行同样被跳掉', looseMeta.text.startsWith('# 0 - 任务目标'), looseMeta.text.slice(0, 30))
 
 // 空输入
 const empty = mod.parseReverseOutput('')
@@ -268,17 +265,7 @@ check('推断：产品正文推断出产品类型', mod.inferType(productText).s
 
 check('推断：无关文本不硬猜', mod.inferType('这是一段没有任何画面信息的说明文字。') === '', mod.inferType('这是一段没有任何画面信息的说明文字。'))
 check('推断：空文本返回空', mod.inferType('') === '')
-
-const catalog = [
-  { id: 'portrait-warm-film', name: '暖阳胶感', why: '暖调窗光', promptFragment: '暖调自然光自画面左侧窗户斜入', group: 'portrait' },
-  { id: 'portrait-blue-hour', name: '蓝调时刻', why: '冷蓝暮光', promptFragment: '蓝调时刻环境光，冷蓝灰', group: 'portrait' },
-  { id: 'poster-bold-title', name: '大字标题', why: '粗黑标题', promptFragment: '超大号粗黑标题字压在画面下方', group: 'poster' },
-]
-const matched = mod.matchCards(portraitText + '暖阳胶感更慵懒', catalog, '人像 · 写真')
-check('推断：能按关键词匹配到卡片', matched.includes('portrait-warm-film'), matched.join(','))
-check('推断：同组卡片会因类型加分', matched.length >= 1, matched.join(','))
-check('推断：匹配结果最多 4 张', mod.matchCards(portraitText, catalog, '人像').length <= 4)
-check('推断：完全不相关的文本不返回卡片', mod.matchCards('纯白背景一张纸。', catalog, '').length === 0, JSON.stringify(mod.matchCards('纯白背景一张纸。', catalog, '')))
+check('推断：卡片本地匹配已下线（matchCards 不再导出）', mod.matchCards === undefined)
 
 // 当前聊天模型（界面反推前显示用）
 const activeResp = await hit('GET', '/dsh-creative/active-model')
@@ -347,7 +334,7 @@ services.agentDefaultModel = undefined
 // 都在中途掐掉（表现为「反推永远超时/失败」），而这个回归在断开用例里看不出来。
 services.llm = {
   async *stream() {
-    yield { type: 'text-delta', text: '类型：人像 · 写真\n卡片：无\n\n# 0 - 任务目标\n正文一段' }
+    yield { type: 'text-delta', text: '类型：人像 · 写真\n\n# 0 - 任务目标\n正文一段' }
     yield { type: 'finish', reason: { kind: 'stop' } }
   },
 }
@@ -360,6 +347,10 @@ const normalReverse = await hit('POST', '/dsh-creative/reverse', {
 check('正常反推走通（新监听的 close 没有误伤）', normalReverse.status === 200 && normalReverse.body?.ok === true, JSON.stringify(normalReverse.body)?.slice(0, 120))
 check('正常反推返回六段正文', typeof normalReverse.body?.text === 'string' && normalReverse.body.text.includes('任务目标'), String(normalReverse.body?.text)?.slice(0, 40))
 check('正常反推解析出图片类型', normalReverse.body?.type === '人像 · 写真', String(normalReverse.body?.type))
+// 2026-11-22：推荐卡整条链路下线，响应里不该再有这两个字段（界面也不读它们了）。
+check('反推响应不再带卡片推荐字段（协议 v3 下线）',
+  normalReverse.body?.recommendedCards === undefined && normalReverse.body?.cardsSource === undefined,
+  JSON.stringify(Object.keys(normalReverse.body ?? {})))
 // 2026-11-16 重构：响应里带上参考图分工（界面小字与生图槽标签都靠它，批二接界面）。
 check(
   '反推响应带参考图分工（referencePlan / 标签 / 提示文案）',

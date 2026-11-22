@@ -256,7 +256,17 @@ body[data-ds-dark-theme] .ckOn { color: var(--dsw-static-deepseek-300); }
   font-weight: 500;
 }
 
-.ccMore { color: var(--dsw-alias-label-secondary); }
+/* 「＋N / 收起」：它是**动作**不是可选项，所以用虚线边区分开。
+ * 2026-11-22 之前这里是个 <span>（点了没反应），人像套后 7 张卡因此选不到。 */
+.ccMore {
+  color: var(--dsw-alias-label-secondary);
+  border-style: dashed;
+}
+
+.ccMore:hover {
+  border-color: var(--dsw-alias-border-l4);
+  background: var(--dsw-alias-interactive-bg-hover);
+}
 
 .leftFoot {
   margin-top: auto;

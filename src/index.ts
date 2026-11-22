@@ -45,7 +45,7 @@ import { parseProviderResponse, planGeneration } from './providers.ts'
 import { FORGE_PRESET_NAME, collectConfigSources, collectPatchSources, defaultPatchPaths, findForgePreset, outlineOf } from './forge.ts'
 import { handleCards, handleReverse, handleActiveModel, routeOf, activeModelOf, decodeDataUrl } from './reverse/generate.ts'
 import { parseReverseOutput } from './reverse/protocol.ts'
-import { inferType, matchCards } from './reverse/infer.ts'
+import { inferType } from './reverse/infer.ts'
 import { instructionsOf, buildDeltaCached, renderL2 } from './reverse/rules.ts'
 import { buildSystem, composeSystem, diagnose, SYSTEM_CHAR_LIMIT } from './reverse/compose.ts'
 import { skillStatus, setSkillDirOverrideForTests, loadSkillForPrompt, dropSection, stripFrontmatter, DEFAULT_DROP_SECTIONS } from './reverse/skill.ts'
@@ -1525,7 +1525,7 @@ export function apply(ctx: HostContextLike): void {
  */
 // 反推技能：`scripts/rules-check.mjs` 离线断言「可配置 + 动态扫 references」要用到后三个。
 // ⚠️ 必须与上面合并成**一条** export 语句：宿主手写 bundler 只收集名字、不解析转发来源。
-export { explorerTarget, routeOf, activeModelOf, decodeDataUrl, parseReverseOutput, instructionsOf, inferType, matchCards, buildSystem, skillStatus, setSkillDirOverrideForTests }
+export { explorerTarget, routeOf, activeModelOf, decodeDataUrl, parseReverseOutput, instructionsOf, inferType, buildSystem, skillStatus, setSkillDirOverrideForTests }
 // 反推重构（2026-11-16，v0.3.0）新增的模块：自检脚本要能离线断言
 // 「Δ 正确 / 分层顺序与预算 / 分工表编号一致 / spec 每档都有说明」，所以全部转出。
 export {

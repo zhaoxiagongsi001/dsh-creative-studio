@@ -3,7 +3,7 @@
  */
 
 /** 层的 id（顺序即优先级，见 `layers.ts` 的 `LAYER_ORDER`）。 */
-export type LayerId = 'L0' | 'L1' | 'L2' | 'L3' | 'L2b' | 'L4' | 'L5'
+export type LayerId = 'L0' | 'L1' | 'L2' | 'L3' | 'L4' | 'L5'
 
 /** 一层渲染结果。 */
 export interface SystemLayer {
