@@ -262,8 +262,17 @@ export function StudioPanel(): React.JSX.Element {
       </div>
 
       {mode === 'word' ? (
+        /*
+         * 两层结构（2026-11-22，见 studio.module.css `.wordBody` 的注释）：
+         *   · `.wordBody`    —— 尺寸容器 + 撑满内容区高度，自身不换行；
+         *   · `.wordBodyRow` —— 真正的两栏行，单行 flex。
+         * 以前两栏直接挂在 `.wordBody` 下且带 `flex-wrap: wrap`，多行 flex 的行高按内容撑，
+         * 于是「右边正文越长、左边图像区越高」，参数带和反推按钮被顶出屏幕。
+         */
         <div className={styles.wordBody}>
-          <ReversePane onUsePrompt={(text, slots) => void usePrompt(text, slots)} />
+          <div className={styles.wordBodyRow}>
+            <ReversePane onUsePrompt={(text, slots) => void usePrompt(text, slots)} />
+          </div>
         </div>
       ) : (
         <div className={styles.imageBody}>

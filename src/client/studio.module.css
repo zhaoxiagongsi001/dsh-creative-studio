@@ -101,21 +101,55 @@
  * 左栏宽度：老板 2026-11-08 拍板「400px 固定」。这里在 400 基础上加了一个
  * 上限 clamp —— 1280/1440 下仍是 400px（24vw ≤ 400），只有 1920 这类超宽屏
  * 才放宽到最多 520px，避免参考图变成 400×870 的瘦长条（审查 P3-2）。
+ *
+ * ## 2026-11-22 老板报「左边放图的那块跟着右边正文一起变长」—— 根因在这
+ *
+ * v0.4.5 批三把这里从 grid 改成了 `flex + flex-wrap: wrap`。而**多行 flex 容器的「行高」
+ * 由该行里最高的那一项的内容撑出来**（容器定高只管「有没有空余」，管不住行高）：右栏正文
+ * 一长，行高就长到内容高度，两栏一起被拉长。实测（1262×900，约 2000 字六段正文）：
+ *   · `.wordBody` clientHeight 852 / scrollHeight 1542 —— 整块 body 一起滚；
+ *   · 左栏 1542px、图像区 1377px（一张 429×765 竖图撑出两屏高的空灰块）；
+ *   · 提示词卡 clientHeight = scrollHeight = 1014 —— 它自己**不滚**，白长；
+ *   · 参数带与「反推」按钮被顶到屏幕外，滚到底才点得到。
+ *
+ * 改回单行就恢复「行高 = 容器内高」：两栏被夹在内容区高度里、提示词卡内部滚动、
+ * 左栏高度不再受正文长度影响。但单列退路还得留（窄面板挤不下两栏），所以拆成两层：
+ *
+ *   · `.wordBody`    —— 只做两件事：撑满内容区高度 + 当**尺寸容器**（container-type），
+ *                       自身不参与换行，所以永远只有一行；
+ *   · `.wordBodyRow` —— 真正的两栏行，**单行**（nowrap）；窄面板由下面的容器查询切成竖排。
+ *
+ * 断点用**容器查询**而不是媒体查询：面板比视口窄（侧栏占位），按视口加的断点永远对不准
+ * 面板宽度 —— 这正是批三弃用 vw 的理由。640 = 左 300 + 右 320 + 间隙 16 = 636，留 4px 亚像素余量。
  */
 .wordBody {
   flex: 1;
   min-height: 0;
-  /*
-   * 2026-11-21 批三 §2.2：词模式两栏同样改弹性 flex。
-   * 原来 `clamp(400px, 24vw, 520px)` 按**视口**算宽 —— 面板比视口窄 287px，570 宽时左列
-   * 仍要 400px，右栏只剩 154px、参数逐字竖排。现在左列按 basis 收缩，挤不下（300+320）
-   * 就换行成单列，换行点由 min-width 之和天然决定。
-   */
-  display: flex;
-  flex-wrap: wrap;
-  gap: 16px;
   min-width: 0;
+  display: flex;
+  container-type: inline-size;
+  container-name: wordbody;
+}
+
+.wordBodyRow {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  /* 单行是「两栏夹进内容区高度」的前提 —— 改回 wrap 就复现上面那串症状，别改。 */
+  flex-wrap: nowrap;
+  gap: 16px;
+  /* 极矮窗口（内容区 < 右栏 min-height 620）时兜一层滚动，别把按钮裁掉。 */
   overflow-y: auto;
+  overflow-x: hidden;
+}
+
+/* 窄面板（挤不下 300+320+16）→ 竖排单列，整条 body 接管滚动。
+ * 竖排时两栏各按内容高（批三换行态的等价行为），否则 flex 会按容器高度分高度、
+ * 把图像区压成一条缝。 */
+@container wordbody (max-width: 640px) {
+  .wordBodyRow { flex-direction: column; align-items: stretch; }
+  .wordBodyRow > div { flex: 0 0 auto; }
 }
 
 /* 键盘焦点（2026-11-08 审查 P1-2）。

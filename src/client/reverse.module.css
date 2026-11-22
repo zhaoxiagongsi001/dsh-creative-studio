@@ -12,7 +12,8 @@
   min-height: 0;
   min-width: 0;
   /*
-   * 2026-11-21 批三 §2.2：词模式左栏弹性栏宽（与 studio.module.css 的 .wordBody 配套）。
+   * 2026-11-21 批三 §2.2：词模式左栏弹性栏宽（与 studio.module.css 的 `.wordBodyRow` 配套 —
+   * 2026-11-22 起两栏挂在单行行容器里，左栏高度由内容区高度夹住，不再随右栏正文变长）。
    * 三个细节都是实测定的：
    *  · `flex-grow: 0` —— 这一栏不该抢右侧余量（grow:1 时 1281 下会长到上限）；
    *  · 显式 `box-sizing: border-box` —— reverse 模块没有全局 border-box，max-width 会吃
@@ -314,7 +315,8 @@ body[data-ds-dark-theme] .ckOn { color: var(--dsw-static-deepseek-300); }
   gap: 10px;
   min-height: 0;
   min-width: 0;
-  /* 2026-11-21 批三 §2.2：词模式右栏弹性栏宽 + 换行门槛（左 300 + 右 320 = 620 处折行）。 */
+  /* 2026-11-21 批三 §2.2：词模式右栏弹性栏宽 + 换行门槛（左 300 + 右 320 + 间隙 16 = 636，
+     面板比这窄时由 studio.module.css 的容器查询切成竖排 —— 高度方向不再靠 wrap 分栏）。 */
   flex: 1 1 320px;
   min-width: 320px;
   min-height: 620px;
@@ -567,9 +569,21 @@ body[data-ds-dark-theme] .bandTop .cnt { color: var(--dsw-static-deepseek-300); 
   padding: 16px 20px;
   overflow: auto;
   overscroll-behavior: contain;
+  /* 2026-11-22 老板：「滚动条该长在这段正文上」。正文区自己在滚之后，滚动条按平台默认样式出
+     （Edge 158 的覆盖式：滚/hover 时浮出，约 1 秒后淡出；实测自绘 `::-webkit-scrollbar` 也
+     不会改成占位经典条，offset-client 恒为 0），这里只把它的外观调成主题细条。 */
   font-size: 12.5px;
   line-height: 1.85;
 }
+
+/* 覆盖式滚动条的外观：8px 细条 + 主题描边色（默认那条是系统深灰，深色主题里偏黑）。 */
+.promptCard::-webkit-scrollbar { width: 8px; height: 8px; }
+.promptCard::-webkit-scrollbar-track { background: transparent; }
+.promptCard::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: var(--dsw-alias-border-l3);
+}
+.promptCard::-webkit-scrollbar-thumb:hover { background: var(--dsw-alias-border-l4); }
 
 .promptCard h4 {
   margin: 14px 0 4px;

@@ -770,6 +770,80 @@ check(
   check('反推：提示词卡有最小高度（矮窗口里不塌成一条）', /min-height:\s*\d+px/.test(promptCardBlock), promptCardBlock.slice(0, 100))
 }
 
+// ------------------------------------------------ 反推两栏「高度不跟正文走」（2026-11-22）
+//
+// 老板报：左边放图那块会跟着右边正文一起变长，滚动条该长在提示词上而不是整块 body 上。
+// 根因：v0.4.5 批三把 `.wordBody` 改成 `flex + flex-wrap: wrap` —— **多行 flex 的行高按
+// 内容撑**（容器定高管不住行高），正文一长两栏就被拉长。实测 1262×900：body 852/1542、
+// 左栏图像区 1377、提示词卡 clientHeight = scrollHeight（根本不滚）。
+//
+// 这批锁四条承重语义，实现细节（两层 div / 容器查询）不写死：
+//   ① 两栏行必须是**单行** flex（nowrap）—— 改回 wrap 就复现「随正文变长」；
+//   ② 行必须被内容区高度夹住（父层定高 + 行 flex:1），否则单行也没用；
+//   ③ 窄面板的单列退路必须还在（容器查询竖排），且断点与两栏 min-width 之和**对得上**；
+//   ④ 提示词卡自己滚 + 滚动条看得见（scrollbar-width: thin）。
+{
+  const studioCss = readFileSync(path.join(root, 'src', 'client', 'studio.module.css'), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+  const reverseCss = readFileSync(path.join(root, 'src', 'client', 'reverse.module.css'), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+  /** 取声明块；`from` 缺省时在整份样式里找。 */
+  const blockOf = (css, selector, from = 0) => {
+    const at = css.indexOf(`${selector} {`, from)
+    if (at < 0) return ''
+    return css.slice(at, css.indexOf('}', at))
+  }
+  const shell = blockOf(studioCss, '.wordBody')
+  const row = blockOf(studioCss, '.wordBodyRow')
+  check(
+    '反推两栏：行容器单行（nowrap）+ 竖向可兜底滚动',
+    /flex-wrap:\s*nowrap/.test(row) && /overflow-y:\s*auto/.test(row),
+    row.slice(0, 120),
+  )
+  check(
+    '反推两栏：外层撑满内容区高度并当尺寸容器（供容器查询）',
+    /flex:\s*1/.test(shell) && /min-height:\s*0/.test(shell) && /container-type:\s*inline-size/.test(shell),
+    shell.slice(0, 120),
+  )
+  // 否定断言：行容器（以及外层）都不许再用 wrap —— 这是这次回归的直接触发条件。
+  check(
+    '反推两栏：两栏行不再用 flex-wrap: wrap（回归触发点）',
+    !/flex-wrap:\s*wrap/.test(row) && !/flex-wrap:\s*wrap/.test(shell),
+    `${row.slice(0, 80)} | ${shell.slice(0, 80)}`,
+  )
+  // 窄面板退路：容器查询按**面板宽度**（不是视口）切竖排，断点要盖住两栏最小宽之和。
+  const cqAt = studioCss.indexOf('@container')
+  const cq = cqAt < 0 ? '' : studioCss.slice(cqAt, studioCss.indexOf('}', studioCss.indexOf('{', cqAt)))
+  const cqBreakpoint = Number.parseInt(/max-width:\s*(\d+)px/.exec(studioCss.slice(cqAt))?.[1] ?? '0', 10)
+  const leftMin = Number.parseInt(/min-width:\s*(\d+)px/.exec(blockOf(reverseCss, '.left'))?.[1] ?? '0', 10)
+  const rightMin = Number.parseInt(/min-width:\s*(\d+)px/.exec(blockOf(reverseCss, '.right'))?.[1] ?? '0', 10)
+  const gapPx = Number.parseInt(/gap:\s*(\d+)px/.exec(row)?.[1] ?? '0', 10)
+  const needed = leftMin + rightMin + gapPx
+  check(
+    '反推两栏：窄面板用容器查询切竖排（不是媒体查询）',
+    cqAt >= 0 && /flex-direction:\s*column/.test(cq) && !/@media/.test(studioCss.slice(cqAt, cqAt + 400)),
+    cq.slice(0, 120),
+  )
+  check(
+    '反推两栏：竖排断点 ≥ 两栏最小宽之和（300+320+16=636）且留有余量',
+    needed > 0 && cqBreakpoint >= needed && cqBreakpoint <= needed + 40,
+    `断点 ${cqBreakpoint} / 需要 ${needed}（左 ${leftMin} + 右 ${rightMin} + 间隙 ${gapPx}）`,
+  )
+  check(
+    '反推两栏：竖排时两栏按内容高（不按容器分高度）',
+    /\.wordBodyRow\s*>\s*div[^{]*\{[^}]*flex:\s*0\s+0\s+auto/.test(studioCss.slice(cqAt)),
+    studioCss.slice(cqAt, cqAt + 260).replace(/\s+/g, ' '),
+  )
+  check(
+    '反推：提示词卡滚动条套主题色（覆盖式滚动条按平台默认出，外观改细条）',
+    /\.promptCard::-webkit-scrollbar\s*\{[^}]*width:\s*\d+px/.test(reverseCss)
+    && /\.promptCard::-webkit-scrollbar-thumb\s*\{[^}]*background:\s*var\(--dsw-alias/.test(reverseCss),
+    reverseCss.slice(reverseCss.indexOf('.promptCard::-webkit-scrollbar'), reverseCss.indexOf('.promptCard::-webkit-scrollbar') + 120),
+  )
+  check('外壳真的渲染了两栏行容器（结构没被绕过）',
+    /styles\.wordBodyRow/.test(readFileSync(path.join(root, 'src', 'client', 'StudioPanel.tsx'), 'utf8')))
+}
+
 // 历史详情按需取（2026-11-17 OCR 评审）：列表瘦身后这几条是功能正确性的护栏。
 {
   const panelText = readFileSync(path.join(root, 'src', 'client', 'ImageGenPanel.tsx'), 'utf8')
