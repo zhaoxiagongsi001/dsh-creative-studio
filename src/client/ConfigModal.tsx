@@ -12,7 +12,7 @@
  * 弹层用本地草稿状态：取消 = 丢弃草稿，不改动已生效的配置。
  */
 import { useState } from 'react'
-import { CheckIcon, ChevronIcon, GearIcon } from './icons.tsx'
+import { CheckIcon, ChevronIcon, GearIcon, WarnIcon } from './icons.tsx'
 import { PLUGIN_VERSION } from '../shared/version.ts'
 import type { ModelCapabilities, ModelOption, PanelConfig, Protocol } from './types.ts'
 import css from './panel.module.css'
@@ -49,6 +49,14 @@ export interface ConfigModalProps {
   onPullModels: () => void
   onSave: (next: PanelConfig, plainKey: string) => void
   onClose: () => void
+  /**
+   * 保存失败的原因（2026-11-29 P2-6）。
+   *
+   * 由调用方传入（`saveConfig` 失败时置上、重新输入时清掉）。为什么要走 props 而不是
+   * 弹层内部的 toast：`.overlay` 是整片遮罩，toast 落它下面等于没有提示 ——
+   * 用户点「保存」什么都没发生，只会反复点。所以错误必须画在弹层自己的操作区上方。
+   */
+  error?: string
 }
 
 /** 连接配置弹层。 */
@@ -207,8 +215,14 @@ export function ConfigModal(props: ConfigModalProps): React.JSX.Element {
                 选中模型后会拉 <code>GET /images/models/&lt;id&gt;/endpoints</code>，用返回的{' '}
                 <code>supported_parameters</code> 生成左侧「比例 / 分辨率 / 张数 / 质量 / 输出格式」的可选项。
                 {selectedModel !== undefined && !selectedModel.supportsReferences && ' 当前模型不支持参考图，左侧参考图槽会禁用。'}
-                {selectedModel !== undefined && selectedModel.references.max > 0
-                  && ` 参考图最多 ${selectedModel.references.max} 张${selectedModel.references.min > 0 ? '，且**必须**给底图（改图专用模型）' : ''}。`}
+                {selectedModel !== undefined && selectedModel.references.max > 0 && (
+                  <>
+                    {' '}参考图最多 {selectedModel.references.max} 张
+                    {selectedModel.references.min > 0
+                      ? <>，且<b>必须</b>给底图（改图专用模型）</>
+                      : null}。
+                  </>
+                )}
               </div>
             </div>
           </div>
@@ -224,7 +238,9 @@ export function ConfigModal(props: ConfigModalProps): React.JSX.Element {
                   onChange={(event) => { patch({ autoSaveDir: event.target.value }) }}
                 />
               </div>
-              <div className={css.formTip}>出图后自动写一份到这里；面板里的「保存」按钮可另存到别处。</div>
+              {/* 文案统一（2026-11-29）：动作按钮是「生成」、回执是「已生成」，说明文字
+                  里的这个动作也用「生成」，不另起「出图」一套说法。 */}
+              <div className={css.formTip}>生成后自动写一份到这里；面板里的「保存」按钮可另存到别处。</div>
             </div>
           </div>
 
@@ -358,7 +374,7 @@ export function ConfigModal(props: ConfigModalProps): React.JSX.Element {
                   {formatMismatch && (
                     <div className={css.formTip}>
                       ⚠ 当前模型只接受 <code>{selectedModel!.options.outputFormat.join(' / ')}</code>，
-                      与配置的 <code>{draft.outputFormat}</code> 不符 —— 生成时**不会发送**这个字段（下游用它的默认格式）。
+                      与配置的 <code>{draft.outputFormat}</code> 不符 —— 生成时<b>不会发送</b>这个字段（下游用它的默认格式）。
                     </div>
                   )}
                 </div>
@@ -366,6 +382,17 @@ export function ConfigModal(props: ConfigModalProps): React.JSX.Element {
             </div>
           </div>
         </div>
+
+        {/*
+          保存失败的错误块：贴在操作区上方、在 `.modalBody` 的滚动区之外 ——
+          它是「刚才那一下为什么没成」，滚到哪儿都得看见。
+        */}
+        {props.error !== undefined && props.error !== '' && (
+          <div className={css.modalError} role="alert">
+            <WarnIcon size={14} />
+            <span>{props.error}</span>
+          </div>
+        )}
 
         <div className={css.modalFoot}>
           {/* 版本号必须看得见：客户端包只在 DSH 启动时加载，不重启就一直跑旧版界面，

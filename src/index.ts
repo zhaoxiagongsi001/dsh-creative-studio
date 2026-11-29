@@ -28,6 +28,7 @@
  * 连带整个 web 启动一起挂掉 —— 一个配错的生图插件不该让老板的 GUI 起不来。
  * 挂不上路由就退化成「面板报『宿主路由不可用』」，其余功能照常。
  */
+import { createReadStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 // 注意：这里的相对 import 必须写成**单行** —— scripts/build.mjs 的宿主打包器
@@ -40,7 +41,7 @@ import { copyImageTo, findImage, patchIndexEntry, readImageBytes, readImageIndex
 import { parseGeneration, getImageModels, getModelCapabilities, postGeneration, FIELD_SPECS, STREAM_FIELD, type GenerateInput, type SupportedParameters } from './openrouter.ts'
 import { clearLogBuffer, flushLogs, hostLog, logCount, logDir, logFilePath, logsAsText, recentLogs } from './log-store.ts'
 import { explorerTarget, openWithDefaultApp } from './open-file.ts'
-import { backfillThumbs, queueThumb, readThumbBytes } from './thumbs.ts'
+import { activateThumbs, backfillThumbs, disposeThumbs, queueThumb, readThumbBytes } from './thumbs.ts'
 import { parseProviderResponse, planGeneration } from './providers.ts'
 import { FORGE_PRESET_NAME, collectConfigSources, collectPatchSources, defaultPatchPaths, findForgePreset, outlineOf } from './forge.ts'
 import { handleCards, handleReverse, handleActiveModel, routeOf, activeModelOf, decodeDataUrl } from './reverse/generate.ts'
@@ -466,6 +467,51 @@ async function handleImageDetail(req: IncomingMessage, res: ServerResponse): Pro
   writeJson(res, 200, { ok: true, image: toClientImage(entry) })
 }
 
+/** 文件字节数；拿不到（文件不在 / 不是普通文件）返回 undefined。 */
+async function sizeOfFile(file: string): Promise<number | undefined> {
+  try {
+    const info = await stat(file)
+    return info.isFile() ? info.size : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * 用流把原图喂给响应（2026-11-29 加）。
+ *
+ * 为什么不用 `readFile`：原图 2–7 MB，面板一次挂载会打几十上百个 `/image/<id>`，
+ * 整块读等于让几十 MB 的 Buffer 一起在堆里等 GC（V8 一忙，整个宿主都跟着卡）。
+ * 流式之后峰值只剩一个 64 KB 的水位。
+ *
+ * @param file - 原图绝对路径。
+ * @param res - 已经 `writeHead(200, {content-length})` 的响应。
+ * @returns `done` 写完；`retry` **一个字节都没发出去**（调用方可以退回整块读，
+ *   「用户照常看到图」这条底线不破）；`broken` 已经发出去一部分就断了（状态码改不了，
+ *   只能断开连接，让浏览器看到截断而不是一张错误页）。
+ */
+function pipeImageFile(file: string, res: ServerResponse): Promise<'done' | 'retry' | 'broken'> {
+  return new Promise((resolve) => {
+    const stream = createReadStream(file, { highWaterMark: 64 * 1024 })
+    let settled = false
+    const finish = (result: 'done' | 'retry' | 'broken'): void => {
+      if (settled) return
+      settled = true
+      stream.destroy()
+      resolve(result)
+    }
+    stream.on('error', () => {
+      finish(stream.bytesRead > 0 ? 'broken' : 'retry')
+    })
+    stream.on('end', () => finish('done'))
+    // 客户端中途走人（滚动离开 / 刷新 / 点取消）：立刻停流，别继续读盘。
+    res.on('close', () => {
+      finish(res.writableFinished ? 'done' : (stream.bytesRead > 0 ? 'broken' : 'retry'))
+    })
+    stream.pipe(res)
+  })
+}
+
 /** `GET /dsh-creative/image/<id>` —— 把落盘的图喂给浏览器。 */
 async function handleImage(req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (!isLoopbackRequest(req)) {
@@ -517,15 +563,21 @@ async function handleImage(req: IncomingMessage, res: ServerResponse): Promise<v
     }
     queueThumb(entry.id, entry.savedPath)
   }
-  const bytes = await readImageBytes(entry)
-  if (bytes === undefined) {
+  /*
+   * 原图：先 stat 拿大小，再**流式** pipe —— 不把 2–7 MB 整块读进堆（见 pipeImageFile）。
+   *
+   * 回退纪律没变：stat 不到（索引还在、文件被删）仍然回 404 的「文件不在了」；
+   * pipe 一个字节都没写出去时退回老的整块 readFile，保证图照样显示得出来。
+   */
+  const fileSize = await sizeOfFile(entry.savedPath)
+  if (fileSize === undefined) {
     writeJson(res, 404, failure('file-missing', `索引里有记录但文件不在了：${entry.savedPath}`))
     return
   }
 
   res.writeHead(200, {
     'content-type': entry.mediaType,
-    'content-length': String(bytes.length),
+    'content-length': String(fileSize),
     /*
      * 缓存策略分两种，这个区分很关键：
      *  - 普通原图请求：内容永不变 → 长期 immutable 缓存；
@@ -536,7 +588,27 @@ async function handleImage(req: IncomingMessage, res: ServerResponse): Promise<v
     'cache-control': thumbRequested ? 'no-store' : 'private, max-age=31536000, immutable',
     'referrer-policy': 'no-referrer',
   })
-  res.end(req.method === 'HEAD' ? undefined : bytes)
+  if (req.method === 'HEAD') {
+    res.end()
+    return
+  }
+
+  const piped = await pipeImageFile(entry.savedPath, res)
+  if (piped === 'done') return
+  if (piped === 'broken') {
+    res.destroy()
+    return
+  }
+  // retry：一个字节都没发出去，退回整块读（老行为），图还是得给出来。
+  // 但连接要是已经断了（客户端走人），end() 会抛 ERR_STREAM_DESTROYED，直接放弃。
+  if (res.destroyed || res.writableEnded) return
+  const bytes = await readImageBytes(entry)
+  if (bytes === undefined) {
+    // 头已经发成 200 了，改不了状态码；断开比回一张空图诚实。
+    res.destroy()
+    return
+  }
+  res.end(bytes)
 }
 
 /**
@@ -810,12 +882,17 @@ async function handleGenerate(req: IncomingMessage, res: ServerResponse): Promis
   if (plan.overridden.length > 0) {
     diagnostics.push(`被「额外参数」覆盖（连接配置里那段 JSON 优先级更高）：${plan.overridden.join('、')}`)
   }
+  // 「配置里写了、但这次被面板压住」—— 与上一条互补，否则配置静默失效没人知道。
+  if (plan.ignored.length > 0) {
+    diagnostics.push(`配置里被面板取值压住、本次没生效：${plan.ignored.join('、')}`)
+  }
   diagnostics.push(`宿主日志文件：${logFilePath()}`)
 
   hostLog('info', `生成开始：${input.model} · ${input.aspectRatio || '默认比例'} · ${input.resolution || '默认分辨率'} · ${input.count} 张 · 参考图 ${input.references.length} 张`)
   hostLog('info', `实际发送：${sentFields === '' ? '（空请求体）' : sentFields}`)
   if (plan.dropped.length > 0) hostLog('warn', `本次生成裁掉了不支持的字段：${plan.dropped.join('、')}`)
   if (plan.overridden.length > 0) hostLog('warn', `这些字段被「额外参数」覆盖了：${plan.overridden.join('、')}`)
+  if (plan.ignored.length > 0) hostLog('warn', `配置里这些键被面板取值压住、本次没生效：${plan.ignored.join('、')}`)
 
   try {
     const outcome = await postGeneration({
@@ -852,7 +929,7 @@ async function handleGenerate(req: IncomingMessage, res: ServerResponse): Promis
     // 落盘：n>1 时全部写进 out/ 与索引，返回第一张给面板（多图浏览是阶段 5）。
     const saved = []
     for (const [index, image] of outcome.parsed.images.entries()) {
-      saved.push(await saveGeneratedImage({
+      const entry = await saveGeneratedImage({
         b64: image.b64,
         mediaType: image.mediaType,
         model: input.model,
@@ -860,13 +937,27 @@ async function handleGenerate(req: IncomingMessage, res: ServerResponse): Promis
         aspectRatio: input.aspectRatio,
         resolution: input.resolution,
         seconds: outcome.elapsedSec,
-        ...outcome.parsed.cost === undefined ? {} : { cost: outcome.parsed.cost },
+        /*
+         * P3-4：费用只记在**批量首张**。
+         *
+         * 上游那笔钱是「一次请求」的价，n 张只是同一次调用的多个产物。每张都记一遍，
+         * 历史里的合计花费会按张数翻倍（老板对账时最容易被这一条坑）。
+         */
+        ...(index === 0 && outcome.parsed.cost !== undefined ? { cost: outcome.parsed.cost } : {}),
         sequence: index,
         params: paramSnapshot,
         sentFields: sentFieldMap,
         referenceCount: input.references.length,
         batchCount: outcome.parsed.images.length,
-      }))
+      })
+      saved.push(entry)
+      /*
+       * 保存即生成缩略图（2026-11-29）：不等下一次打开面板时的 backfill。
+       *
+       * 面板可能一直开着、也可能直接点「打开」去看图；等 backfill 的话这批新图
+       * 在历史条里会长期按原图加载（每张 2–7 MB）。落盘成功立刻排队，一次一张。
+       */
+      queueThumb(entry.id, entry.savedPath)
     }
 
     // 自动另存一份到工作区目录（A8 的后半句）。**失败不致命**：图已经在 out/ 里了，
@@ -901,6 +992,12 @@ async function handleGenerate(req: IncomingMessage, res: ServerResponse): Promis
       count: result.length,
       dropped: plan.dropped,
       overridden: plan.overridden,
+      /*
+       * 配置里写了、但被面板取值压住没生效的键（宿主 `planGeneration` 算出）。
+       * 与 `dropped`（该模型不支持、发都没发）不同：这些是**有值但没采用**，
+       * 面板要单独说一句，否则「我配置里明明写了」会变成一个查不出来的怪事。
+       */
+      ignored: plan.ignored,
       elapsedSec: outcome.elapsedSec,
       diagnostics,
     })
@@ -1480,22 +1577,50 @@ export function apply(ctx: HostContextLike): void {
           hostLog('info', `已挂载 ${disposers.length} 条路由，数据目录 ${imagegenHome()}，日志目录 ${logDir()}`)
 
           /*
+           * 缩略图队列的**生命周期**：挂载时激活、卸载时收干净。
+           *
+           * 单独一个 effect（不混进上面的路由 disposer）有两个理由：
+           *  ① 热重载后 `disposed` 必须复位，否则队列会永远不动；
+           *  ② 卸载时要清定时器、清队列、kill 掉在跑的 ffmpeg —— 不留后台进程与回调。
+           */
+          sctx.effect(() => {
+            activateThumbs()
+            return () => {
+              try {
+                disposeThumbs()
+              } catch (error) {
+                hostLog('warn', '缩略图队列卸载失败：', error)
+              }
+            }
+          }, 'dsh-creative-studio: thumbs')
+
+          /*
            * 后台补齐历史图的缩略图（升级前生成的图没有缩略图）。
            *
-           * 不 await、不阻塞挂载：一次只跑一个 ffmpeg，200 张大约几分钟跑完，
-           * 期间面板照常可用（缺缩略图时回原图）。跑完写一条日志，便于确认进度。
+           * 不 await、不阻塞挂载：一次只跑一个 ffmpeg，几分钟跑完，
+           * 期间面板照常可用（缺缩略图时回原图）。排队数 / 跳过数 / 耗时那条汇总
+           * 由 `backfillThumbs` 自己记（一次 info，验收直接看日志）。
+           * 卸载时置 `cancelled`，让这次扫描与随后的排队提前收手。
            */
-          void (async () => {
-            try {
-              const index = await readImageIndex()
-              const queuedCount = await backfillThumbs(index)
-              if (queuedCount > 0) {
-                hostLog('info', `缩略图补齐已排入队列：${queuedCount} 张（后台逐张生成，不影响使用）`)
+          sctx.effect(() => {
+            let cancelled = false
+            void (async () => {
+              try {
+                const index = await readImageIndex()
+                if (cancelled) return
+                const summary = await backfillThumbs(index)
+                // 全都已经有缩略图时再说一句，免得「0 排队」看起来像没干活。
+                if (!cancelled && summary.queued === 0) {
+                  hostLog('info', `缩略图已是最新：${summary.skipped} 张都有缩略图，本次无需补齐`)
+                }
+              } catch (error) {
+                if (!cancelled) hostLog('warn', '缩略图补齐失败：', error)
               }
-            } catch (error) {
-              hostLog('warn', '缩略图补齐失败：', error)
+            })()
+            return () => {
+              cancelled = true
             }
-          })()
+          }, 'dsh-creative-studio: thumbs-backfill')
 
           // 卸载时反序释放（后挂的先撤），与登记顺序对称。
           return () => {

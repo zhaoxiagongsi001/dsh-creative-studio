@@ -18,6 +18,9 @@
  * `unit: 'image'` 时按张计价，可能带 `variant`（分辨率档位）；`unit: 'token'` 时
  * 是 token 价（`billable: 'output_image'` 那项才是出图成本）。
  */
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import { imagegenHome } from './config-store.ts'
 
 /** 一个模型的能力描述符。 */
 export interface ParameterSpec {
@@ -129,6 +132,9 @@ function modelsTtlMs(): number {
  * 为什么这里可以缓存而配置不行：配置是**用户状态**（磁盘文件是唯一真相，缓存会掩盖手改）；
  * 模型目录是**上游只读数据**，10 分钟内不会变，而 `/generate` 每次都要靠它做字段裁剪 ——
  * 不缓存就等于每出一张图多打一次 1.4 秒的上游请求。
+ *
+ * 2026-11-29 起是 stale-while-revalidate：过期的内存快照**立刻返回**、后台刷新，
+ * 首帧不再等一次 1.4 秒的目录请求（外加逐模型可用性探测）。
  */
 interface ModelsCache {
   at: number
@@ -139,9 +145,85 @@ interface ModelsCache {
 
 let cache: ModelsCache | undefined
 
-/** 清掉模型缓存（换 Base URL 或测试用）。 */
+/** 磁盘快照文件名：进程重启后首帧先拿它，别让界面空等上游。 */
+const DISK_CACHE_FILE = 'models-cache.json'
+
+/** 磁盘快照的可用时长：超过 24 小时就当没有（宁可等一次，也不拿隔天的目录）。 */
+const DISK_CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000
+
+/** 后台刷新的上限：卡住的上游请求不能一直挂着（旧数据还能继续用）。 */
+const BACKGROUND_REFRESH_TIMEOUT_MS = 30_000
+
+/** 正在跑的后台刷新（合并并发请求，避免每次 stale 命中都打一次上游）。 */
+let backgroundRefresh: Promise<void> | undefined
+
+/** 磁盘快照路径（与配置同目录，跟随 `DSH_IMAGEGEN_HOME` 覆盖）。 */
+function modelsCachePath(): string {
+  return path.join(imagegenHome(), DISK_CACHE_FILE)
+}
+
+/**
+ * 读磁盘快照。
+ *
+ * 只认「同一个 baseUrl 且不超过 24 小时」；文件缺失、JSON 损坏、形状不合
+ * 一律当成没有缓存 —— 缓存是锦上添花，绝不能因为它让面板起不来。
+ * @param baseUrl - 本次要用的上游地址。
+ * @returns 快照；不可用时 undefined。
+ */
+async function readModelsSnapshot(baseUrl: string): Promise<ModelsCache | undefined> {
+  try {
+    const text = await readFile(modelsCachePath(), 'utf8')
+    const parsed: unknown = JSON.parse(text)
+    if (!isRecord(parsed)) return undefined
+    if (typeof parsed.at !== 'number' || !Number.isFinite(parsed.at)) return undefined
+    if (parsed.baseUrl !== baseUrl) return undefined
+    if (Date.now() - parsed.at > DISK_CACHE_MAX_AGE_MS) return undefined
+    if (!Array.isArray(parsed.models)) return undefined
+    // 只做最低限度校验：至少每个条目要有 id，否则客户端会拿到不可选的行。
+    if (!parsed.models.every((item) => isRecord(item) && typeof item.id === 'string')) return undefined
+    const params = new Map<string, SupportedParameters>()
+    if (Array.isArray(parsed.params)) {
+      for (const entry of parsed.params) {
+        if (!Array.isArray(entry) || entry.length !== 2) continue
+        const [id, spec] = entry as [unknown, unknown]
+        if (typeof id === 'string' && isRecord(spec)) params.set(id, spec as SupportedParameters)
+      }
+    }
+    return { at: parsed.at, baseUrl, models: parsed.models as ModelOption[], params }
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * 写磁盘快照（原子写：同目录临时文件 + rename）。
+ *
+ * 失败只影响下次重启的首帧快照，不能打断本次请求 —— 所以吞掉所有错误。
+ * @param snapshot - 刚拉到的目录。
+ */
+async function writeModelsSnapshot(snapshot: ModelsCache): Promise<void> {
+  try {
+    await mkdir(imagegenHome(), { recursive: true })
+    const file = modelsCachePath()
+    const temp = `${file}.tmp`
+    const payload = {
+      at: snapshot.at,
+      baseUrl: snapshot.baseUrl,
+      models: snapshot.models,
+      // Map 不能直接 JSON 化，落成 [id, params] 数组，读回时还原。
+      params: [...snapshot.params.entries()],
+    }
+    await writeFile(temp, JSON.stringify(payload), 'utf8')
+    await rename(temp, file)
+  } catch {
+    // 缓存写不进去不影响功能。
+  }
+}
+
+/** 清掉模型缓存（换 Base URL 或测试用）。磁盘快照一起作废，否则「清缓存」名不副实。 */
 export function clearModelsCache(): void {
   cache = undefined
+  void rm(modelsCachePath(), { force: true }).catch(() => {})
 }
 
 // --------------------------------------------------------------- 纯函数
@@ -792,6 +874,61 @@ function describeSpec(spec: ParameterSpec | undefined): string {
 }
 
 /**
+ * 没有能力表时（custom 网关 / 未知模型）仍然允许发出的**核心字段**。
+ *
+ * 为什么不能沿用「params===undefined 即全部支持」：那会把面板的 `background` /
+ * `size` / `seed` / `stream` 一并发给一个能力未知的网关，与「只发核心字段」的
+ * 注释承诺相反，也让 unknown 模型每次请求都带上没人验证过的字段（2026-11-29 收紧）。
+ */
+const CORE_REQUEST_KEYS: ReadonlySet<string> = new Set([
+  'model',
+  'prompt',
+  'n',
+  'aspect_ratio',
+  'resolution',
+  'quality',
+  'output_format',
+  'input_references',
+])
+
+/**
+ * 把配置里的「额外参数」合进请求体，并如实回报两种冲突。
+ *
+ * 为什么需要 `protectedKeys`（A 方案，2026-11-29）：面板这次提交的字段优先。
+ * 旧实现无条件覆盖同名键 —— 默认配置里写着 `background:"opaque"`，而「背景」
+ * 现在有界面了，结果是面板选 auto 实际发 opaque，用户永远查不出来。现在：
+ * 被保护键**跳过**并记进 `ignored`；其余键照旧写入，改写已有 body 键的记 `overridden`。
+ * @param body - 已按面板参数组装好的请求体（**原地修改**）。
+ * @param extraJson - 配置里的额外参数原文。
+ * @param protectedKeys - 本次由面板 input 派生、归面板所有的键（核心项 + `input.extra` 字段）。
+ * @returns `overridden` = 非面板来源的 body 键被改写；`ignored` = 因面板优先未生效的配置键。
+ */
+export function applyExtraParams(
+  body: Record<string, unknown>,
+  extraJson: string,
+  protectedKeys: ReadonlySet<string>,
+): { overridden: string[]; ignored: string[] } {
+  const overridden: string[] = []
+  const ignored: string[] = []
+  if (extraJson.trim() === '') return { overridden, ignored }
+  try {
+    const extra: unknown = JSON.parse(extraJson)
+    if (!isRecord(extra)) return { overridden, ignored }
+    for (const [key, value] of Object.entries(extra)) {
+      if (protectedKeys.has(key)) {
+        ignored.push(key)
+        continue
+      }
+      if (key in body) overridden.push(key)
+      body[key] = value
+    }
+  } catch {
+    // 配置写入时已校验过 JSON；这里静默跳过（生成不该因为一段额外参数崩掉）。
+  }
+  return { overridden, ignored }
+}
+
+/**
  * 组装 `POST /images` 的请求体。
  *
  * **两级规矩**：
@@ -802,23 +939,30 @@ function describeSpec(spec: ParameterSpec | undefined): string {
  *    不看每个模型自己的枚举，所以诸如「给只收 svg 的向量模型发 png」不会被拦下 ——
  *    它会被透传给 provider，换回一个被忽略的字段或一次 502。
  *
- * `extraJson` 最后合并，且**不许覆盖 model/prompt**（那是本次请求的身份）。
+ * `extraJson` 最后合并，但**不许覆盖面板本次提交的字段**（A 方案）：
+ * 被保护键跳过并记 `ignored`，其余键写入、改写已有 body 键的记 `overridden`。
  * @param input - 本次生成参数。
  * @param context - 模型能力与配置。
  * @returns 请求体；`dropped` 列出被裁掉的字段，便于日志与自检。
  */
-export function buildImageRequest(input: GenerateInput, context: BuildContext): { body: Record<string, unknown>; dropped: string[]; overridden: string[] } {
+export function buildImageRequest(
+  input: GenerateInput,
+  context: BuildContext,
+): { body: Record<string, unknown>; dropped: string[]; overridden: string[]; ignored: string[] } {
   const { params } = context
   const spec = (key: string): ParameterSpec | undefined => params?.[key]
-  const supports = (key: string): boolean => params === undefined || params[key] !== undefined
+  // 没有能力表时只认核心白名单（不再是「全放行」）。
+  const supports = (key: string): boolean => params === undefined
+    ? CORE_REQUEST_KEYS.has(key)
+    : params[key] !== undefined
   const dropped: string[] = []
   /**
-   * 被配置里那段「额外参数」JSON **覆盖掉**的字段名。
+   * 本次由面板 input 派生、**归面板所有**的键（含被能力表裁掉的）。
    *
-   * 与 `dropped` 是相反的两件事：`dropped` 是「没发出去」，这里是「发出去了、
-   * 但不是面板上那个值」。不区分开的话，用户永远查不出「我明明选了 80」。
+   * 这些键不接受配置里「额外参数」的覆盖 —— 面板上看得见的选择必须真的生效，
+   * 否则就会出现「选了 80、实际发 90」这种查不出来的问题。被配置撞上的记 `ignored`。
    */
-  const overridden: string[] = []
+  const protectedKeys = new Set<string>(['model', 'prompt'])
 
   const body: Record<string, unknown> = {
     model: input.model,
@@ -826,6 +970,12 @@ export function buildImageRequest(input: GenerateInput, context: BuildContext): 
   }
 
   if (input.count > 1 || supports('n')) {
+    /*
+     * 张数只要出现在面板上就归面板：默认值 1 也是用户看得见的选择，
+     * 若配置里写 `n:4` 而面板显示 1，就会重演「选了 1 实际发 4」——
+     * 所以这里不区分「默认」与「手改」，一律保护。
+     */
+    protectedKeys.add('n')
     if (supports('n')) {
       const wanted = clampCount(spec('n'), input.count)
       body.n = wanted
@@ -836,18 +986,22 @@ export function buildImageRequest(input: GenerateInput, context: BuildContext): 
   }
 
   if (input.aspectRatio !== '') {
+    // 面板选过的键一律受保护 —— 即使模型不支持被裁掉，也不让配置偷偷换成别的值。
+    protectedKeys.add('aspect_ratio')
     if (!supports('aspect_ratio')) dropped.push('aspect_ratio')
     else if (!allowsValue(spec('aspect_ratio'), input.aspectRatio)) dropped.push(`aspect_ratio（该模型不支持 ${input.aspectRatio}）`)
     else body.aspect_ratio = input.aspectRatio
   }
 
   if (input.resolution !== '') {
+    protectedKeys.add('resolution')
     if (!supports('resolution')) dropped.push('resolution')
     else if (!allowsValue(spec('resolution'), input.resolution)) dropped.push(`resolution（该模型不支持 ${input.resolution}）`)
     else body.resolution = input.resolution
   }
 
   const quality = normalizeQuality(input.quality)
+  if (input.quality.trim() !== '') protectedKeys.add('quality')
   if (quality !== '') {
     if (!supports('quality')) dropped.push('quality')
     else if (!allowsValue(spec('quality'), quality)) dropped.push(`quality（该模型不支持 ${quality}）`)
@@ -859,6 +1013,8 @@ export function buildImageRequest(input: GenerateInput, context: BuildContext): 
   // 输出格式：**本次请求里模型驱动表单选的那个优先**（它才是按该模型枚举来的），
   // 配置里的 `outputFormat` 退居「默认值 / 非 OpenRouter 协议」的角色。
   const outputFormat = input.extra?.['output_format'] ?? context.outputFormat
+  // 只有面板表单带来的 output_format 才算「面板派生」；配置兜底值允许被额外参数覆盖（并记 overridden）。
+  if (input.extra?.['output_format'] !== undefined) protectedKeys.add('output_format')
   if (outputFormat !== '') {
     if (!supports('output_format')) dropped.push('output_format')
     else if (!allowsValue(spec('output_format'), outputFormat)) {
@@ -881,11 +1037,16 @@ export function buildImageRequest(input: GenerateInput, context: BuildContext): 
       dropped.push(`${key}（不是模型级请求字段）`)
       continue
     }
+    // 面板提交过的字段一律受保护：哪怕下面因为能力表被裁掉，也不让配置改成别的值。
+    protectedKeys.add(key)
     // `stream` 是唯一的例外：它的「声明」在顶层 `supports_streaming` 上，
     // 不在 `supported_parameters` 里，所以要按另一路判。
-    const declared = key === 'stream'
-      ? context.supportsStreaming === true
-      : supports(key)
+    // 没有能力表时一律不发（含 stream）：连模型支持什么都不知道，就不该带这些字段。
+    const declared = params === undefined
+      ? false
+      : key === 'stream'
+        ? context.supportsStreaming === true
+        : supports(key)
     if (!declared) {
       dropped.push(key === 'stream' ? 'stream（该模型没有原生流式通道）' : key)
       continue
@@ -922,7 +1083,12 @@ export function buildImageRequest(input: GenerateInput, context: BuildContext): 
   }
 
   if (input.references.length > 0) {
-    if (supports('input_references')) {
+    // 参考图是面板上看得见的选择：即使被裁，也不让配置里的同名键顶上来。
+    protectedKeys.add('input_references')
+    if (params === undefined) {
+      // 没有能力表：不猜上限，核心字段放行全部参考图（越界交给上游校验）。
+      body.input_references = input.references.map((url) => ({ type: 'image_url', image_url: { url } }))
+    } else if (supports('input_references')) {
       const refs = referencesFrom(spec('input_references'))
       if (refs.max === 0) {
         // 声明了这个键、但区间是 0/0（实测 `inclusionai/ming-image-0.1-design` 就是）
@@ -941,28 +1107,12 @@ export function buildImageRequest(input: GenerateInput, context: BuildContext): 
     }
   }
 
-  // 额外参数最后合并：用户显式写的东西优先，但不许改掉 model/prompt。
-  //
-  // ⚠️ 它可能覆盖面板上**看得见**的同名字段 —— 本机默认配置里就写着
-  // `output_compression: 90` 与 `background: "opaque"`，而那两个字段原来没有界面、
-  // 现在有了。覆盖照旧生效（配置是用户显式写的，优先级最高），但必须**如实记下来**：
-  // 否则用户会在面板上选 80、实际发 90 —— 这正是「以为设上了」的老毛病。
-  if (context.extraJson.trim() !== '') {
-    try {
-      const extra: unknown = JSON.parse(context.extraJson)
-      if (isRecord(extra)) {
-        for (const [key, value] of Object.entries(extra)) {
-          if (key === 'model' || key === 'prompt') continue
-          if (key in body) overridden.push(key)
-          body[key] = value
-        }
-      }
-    } catch {
-      // 配置在写入时已经校验过 JSON；这里静默跳过（生成不该因为一段额外参数崩掉）。
-    }
-  }
+  // 额外参数最后合并。A 方案（2026-11-29）：面板本次提交的字段优先 —— 被保护键
+  // 跳过并记 `ignored`，其余键照写、改写已有 body 键的记 `overridden`。
+  // 旧实现无条件覆盖，默认配置里的 `background:"opaque"` 会把面板的 auto 压掉。
+  const { overridden, ignored } = applyExtraParams(body, context.extraJson, protectedKeys)
 
-  return { body, dropped, overridden }
+  return { body, dropped, overridden, ignored }
 }
 
 /**
@@ -1173,10 +1323,53 @@ async function dropUnservedModels(baseUrl: string, models: ModelOption[], signal
 }
 
 /**
+ * 真正打一次上游目录请求，并刷新内存 / 磁盘两份缓存。
+ *
+ * `ttl=0`（自检关缓存）时不写任何缓存，直接返回本次结果。
+ * @param baseUrl - 上游基础地址。
+ * @param signal - 取消。
+ * @returns 目录快照（本次请求的结果）。
+ */
+async function fetchModels(baseUrl: string, signal?: AbortSignal): Promise<ModelsCache> {
+  const payload = await getJson(joinUrl(baseUrl, '/images/models'), signal)
+  const parsed = parseImageModels(payload)
+  const models = skipAvailabilityProbe() ? parsed.models : await dropUnservedModels(baseUrl, parsed.models, signal)
+  const snapshot: ModelsCache = { at: Date.now(), baseUrl, models, params: parsed.params }
+  if (modelsTtlMs() > 0) {
+    cache = snapshot
+    void writeModelsSnapshot(snapshot)
+  }
+  return snapshot
+}
+
+/**
+ * 后台刷新（stale-while-revalidate 的「revalidate」那一半）。
+ *
+ * 失败静默：旧数据还能用，下一次请求会再试；调用方绝不等它。
+ * 同一时刻只跑一个 —— 目录过期时可能有一串请求同时命中，不该打一串上游请求。
+ * @param baseUrl - 上游基础地址。
+ */
+function refreshModelsInBackground(baseUrl: string): void {
+  if (backgroundRefresh !== undefined) return
+  const gate = withTimeout(undefined, BACKGROUND_REFRESH_TIMEOUT_MS)
+  backgroundRefresh = fetchModels(baseUrl, gate.signal)
+    .then(() => undefined)
+    .catch(() => undefined)
+    .finally(() => {
+      gate.dispose()
+      backgroundRefresh = undefined
+    })
+}
+
+/**
  * 拉模型目录（带缓存）。
+ *
+ * 取数顺序：新鲜内存快照 → （过期则）旧内存快照 + 后台刷新 →
+ * 磁盘快照（同 baseUrl / 24h 内）→ 阻塞上游请求。
+ * 目的只有一个：首帧不阻塞在那 1.4 秒的上游请求上。
  * @param baseUrl - 形如 `https://openrouter.ai/api/v1`。
  * @param signal - 取消。
- * @param force - 忽略缓存。
+ * @param force - 忽略缓存（强制等一次上游）。
  * @returns 模型候选与各自的 supported_parameters。
  */
 export async function getImageModels(
@@ -1185,16 +1378,27 @@ export async function getImageModels(
   force = false,
 ): Promise<{ models: ModelOption[]; params: Map<string, SupportedParameters> }> {
   const ttl = modelsTtlMs()
-  if (!force && cache !== undefined && cache.baseUrl === baseUrl && Date.now() - cache.at < ttl) {
-    return { models: cache.models, params: cache.params }
+  const isFresh = (snapshot: ModelsCache): boolean => ttl > 0 && Date.now() - snapshot.at < ttl
+
+  if (!force && ttl > 0) {
+    // 1) 内存里有快照：新鲜的直接用；过期也先给旧值，再后台刷新。
+    if (cache !== undefined && cache.baseUrl === baseUrl) {
+      const snapshot = cache
+      if (!isFresh(snapshot)) refreshModelsInBackground(baseUrl)
+      return { models: snapshot.models, params: snapshot.params }
+    }
+    // 2) 内存空（进程刚起）：先看磁盘快照，别让首帧等上游。
+    const fromDisk = await readModelsSnapshot(baseUrl)
+    if (fromDisk !== undefined) {
+      cache = fromDisk
+      if (!isFresh(fromDisk)) refreshModelsInBackground(baseUrl)
+      return { models: fromDisk.models, params: fromDisk.params }
+    }
   }
-  const payload = await getJson(joinUrl(baseUrl, '/images/models'), signal)
-  const parsed = parseImageModels(payload)
-  const models = skipAvailabilityProbe() ? parsed.models : await dropUnservedModels(baseUrl, parsed.models, signal)
-  if (ttl > 0) {
-    cache = { at: Date.now(), baseUrl, models, params: parsed.params }
-  }
-  return { models, params: parsed.params }
+
+  // 3) 真没有缓存（或是 force）：只能等一次上游。
+  const snapshot = await fetchModels(baseUrl, signal)
+  return { models: snapshot.models, params: snapshot.params }
 }
 
 /** 拉一个模型的权威能力与定价。 */

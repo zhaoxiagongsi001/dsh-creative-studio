@@ -12,16 +12,21 @@
  *  3. 出错时保留提示词与参数（上层负责），错误原文原样展示不做美化 ——
  *     提供商的话比我们的转述更有用。
  */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { Art } from './art.tsx'
 import { CheckIcon, ClockIcon, CoinIcon, CopyIcon, EmptyGlyphIcon, ErrorGlyphIcon, OpenIcon, RetryIcon, SaveIcon, WarnIcon } from './icons.tsx'
 import { factListOf, factTextOf, type FieldFact } from './labels.ts'
+import { generateNoticeOf, type GenerateNotice } from './api.ts'
 import type { GeneratedImage, RunState } from './types.ts'
 import css from './panel.module.css'
 
-/** 花费格式化：OpenRouter 的 usage.cost 是美元，位数不固定。 */
-function formatCost(cost: number | undefined): string {
-  if (cost === undefined) return '—'
+/**
+ * 花费格式化：OpenRouter 的 usage.cost 是美元，位数不固定。
+ *
+ * 只在 `cost !== undefined` 时被调用：宿主 2026-11-29 起**批量只在首张带 cost**，
+ * 拿 undefined 去推算整批总价是编数据，所以界面上干脆不显示（而不是显示 `—`）。
+ */
+function formatCost(cost: number): string {
   return `$${cost.toFixed(4)}`
 }
 
@@ -33,14 +38,30 @@ function formatTime(ms: number): string {
 }
 
 /**
+ * 缩略图边长（px）：与 `.historyStrip` 的 `grid-auto-columns: 76px`、`.histItem` 的
+ * 76×76 逐字对齐。写进 `<img width/height>` 是为了让浏览器在图片解码前就占好位置，
+ * 避免加载时格子跳动（布局位移），而不是用它决定显示尺寸（显示尺寸仍由 CSS 定）。
+ */
+const THUMB_SIZE = 76
+
+/**
+ * 缩略图的加载提示（原生属性，用展开写）。
+ *
+ * `fetchpriority` 还没进 `@types/react@18` 的 `ImgHTMLAttributes`，直接写成 JSX 属性
+ * 会是一个「类型上没有的属性」；用展开对象表达既能拿到原生的 `fetchpriority="low"`
+ * （历史条不是首屏关键内容，别和舞台那张大图抢带宽），又不必为了一个属性去改依赖。
+ */
+const THUMB_HINTS: Record<string, string> = { fetchpriority: 'low' }
+
+/**
  * 有真图就渲染真图，否则退回占位插画。
  *
  * `onError` 那条路是必要的：图挂在宿主路由上（`/dsh-creative/image/<id>`），
  * 那条路由要是没挂上（宿主半边没重启、文件被删），`<img>` 会显示成裂图 ——
  * 一个碎图标比一张占位插画糟糕得多。取不到就退回占位，并保留提示词等信息。
  */
-function ImageOrArt(props: { image: GeneratedImage; variant: 'stage' | 'thumb' }): React.JSX.Element {
-  const { image, variant } = props
+function ImageOrArt(props: { image: GeneratedImage; variant: 'stage' | 'thumb'; alt?: string }): React.JSX.Element {
+  const { image, variant, alt } = props
   const [failed, setFailed] = useState(false)
   if (image.imageUrl === undefined || failed) return <Art artKey={image.art} />
   /*
@@ -49,6 +70,7 @@ function ImageOrArt(props: { image: GeneratedImage; variant: 'stage' | 'thumb' }
    * 所以这里不会因为 `?thumb=1` 而看不到图。
    *
    * `alt` 只放短描述：原来塞的是整段提示词（最长 4000 字），146 张图的 DOM 文本白胖一圈。
+   * 历史条现在传「序号 · 模型 · 日期」（见 `thumbnailAltOf`），读屏与排障都用得上。
    */
   const isThumb = variant === 'thumb'
   const src = isThumb ? `${image.imageUrl}?thumb=1` : image.imageUrl
@@ -56,13 +78,35 @@ function ImageOrArt(props: { image: GeneratedImage; variant: 'stage' | 'thumb' }
     <img
       className={variant === 'stage' ? css.realImage : css.realThumb}
       src={src}
-      alt={isThumb ? `历史图 ${image.id}` : image.prompt.slice(0, 120)}
+      alt={alt ?? (isThumb ? `历史图 ${image.id}` : image.prompt.slice(0, 120))}
+      {...isThumb ? { width: THUMB_SIZE, height: THUMB_SIZE } : {}}
       loading={isThumb ? 'lazy' : 'eager'}
       decoding="async"
+      {...isThumb ? THUMB_HINTS : {}}
       draggable={false}
       onError={() => { setFailed(true) }}
     />
   )
+}
+
+/**
+ * 缩略图的 `alt`：序号 + 模型 + 日期。
+ *
+ * 为什么不是提示词：历史条有 80+ 张，每张塞一段几百字的提示词会让 DOM 文本量翻几倍，
+ * 而且读屏软件会把整页念成一长串描述。序号/模型/日期是排障时真正要的三样东西。
+ * @param index - 列表里的序号（1 起）。
+ * @param image - 那张图。
+ * @returns `第 3 张 · google/gemini-3-pro-image · 2026-11-29 15:20`。
+ */
+function thumbnailAltOf(index: number, image: GeneratedImage): string {
+  const model = image.model === undefined || image.model === '' ? '模型未记录' : image.model
+  return `第 ${index} 张 · ${model} · ${formatTime(image.createdAt)}`
+}
+
+/** 缩略图的 `title`（悬停看完整信息 + 提示右键菜单）。 */
+function historyTitleOf(image: GeneratedImage): string {
+  const cost = image.cost === undefined ? '' : ` · ${formatCost(image.cost)}`
+  return `${formatTime(image.createdAt)}${cost}（右键更多操作）`
 }
 
 /**
@@ -126,10 +170,17 @@ function ArtStage(props: { image: GeneratedImage; onOpen: () => void }): React.J
         历史条那边不受影响：它的外层按钮本来就按 `item.id` 做 key。
       */}
       <ImageOrArt key={image.id} image={image} variant="stage" />
-      <span className={css.costBadge}>
-        <CoinIcon />
-        {formatCost(image.cost)} <span className={css.ok}>· 已计费</span>
-      </span>
+      {/*
+        花费角标**只在真的拿到 cost 时**出现（2026-11-29）。
+        宿主改成「批量只有首张带 cost」之后，其余张上那个 `$—` 会让人以为「这张没计费」；
+        而按首张推算整批总价是编数据（上游按张计费但价格可能不同档）。没有就不说。
+      */}
+      {image.cost !== undefined && (
+        <span className={css.costBadge}>
+          <CoinIcon />
+          {formatCost(image.cost)} <span className={css.ok}>· 已计费</span>
+        </span>
+      )}
       <span className={css.sizeBadge}>
         {image.size === '' ? image.resolution : `${image.size} · ${image.resolution}`}
         {image.count !== undefined && image.count > 1 ? ` · ${image.count} 张` : ''}
@@ -180,6 +231,59 @@ export interface ResultStageProps {
 }
 
 /**
+ * 「本次已忽略 / 已覆盖 / 未发出」摘要（P2-3）。
+ *
+ * 数据来自宿主 `/generate` 响应里的三份清单（`dropped` / `overridden` / `ignored`），
+ * 由 `api.ts` 挂在生成结果那张图上。三条刻意的边界：
+ *  1. **三份都空就不渲染**：面板值全部原样发出去了，多说一句都是噪音；
+ *  2. **可折叠**：默认只有一行计数，展开才列明细 —— 明细是宿主给的原文
+ *     （「output_format（该模型只支持 png/webp）」这种），长，但不该藏起来；
+ *  3. **只在成功态出现**：失败路径保持原样（错误卡片里已经有诊断行）。
+ * @param props - 三份清单。
+ */
+function PlanNoticeLine(props: { notice: GenerateNotice }): React.JSX.Element | null {
+  const [open, setOpen] = useState(false)
+  const groups = [
+    { key: 'ignored', label: '面板优先，配置里这些被忽略', items: props.notice.ignored },
+    { key: 'overridden', label: '被配置覆盖', items: props.notice.overridden },
+    { key: 'dropped', label: '模型不支持，没有发出', items: props.notice.dropped },
+  ].filter((group) => group.items.length > 0)
+  if (groups.length === 0) return null
+  const total = groups.reduce((sum, group) => sum + group.items.length, 0)
+  return (
+    <>
+      <div className={css.resultLine}>
+        <span className={css.resultMeta} style={{ marginLeft: 0 }}>
+          本次 {total} 项参数与面板上的设置不一致
+        </span>
+        <button className={css.factMore} type="button" onClick={() => { setOpen(!open) }}>
+          {open ? '收起明细' : '展开明细'}
+        </button>
+      </div>
+      {open && (
+        <div className={css.resultLine} style={{ alignItems: 'flex-start' }}>
+          <span
+            style={{
+              fontSize: '11.5px',
+              lineHeight: '17px',
+              color: 'var(--dsw-alias-label-secondary)',
+              whiteSpace: 'normal',
+              wordBreak: 'break-word',
+            }}
+          >
+            {groups.map((group) => (
+              <span key={group.key} style={{ display: 'block' }}>
+                {group.label}：{group.items.join('、')}
+              </span>
+            ))}
+          </span>
+        </div>
+      )}
+    </>
+  )
+}
+
+/**
  * 右栏结果区。
  *
  * `.result` 是三行网格（舞台 · 操作条 · 历史条）；历史条必须作为它的第三行渲染，
@@ -189,6 +293,17 @@ export function ResultStage(props: ResultStageProps): React.JSX.Element {
   const { run, preview } = props
   /** 「复制报错」刚点过（给一秒反馈，省得用户怀疑没生效）。 */
   const [copied, setCopied] = useState(false)
+  /**
+   * 本次生成的三份清单（见 {@link PlanNoticeLine}）。
+   *
+   * 只看 `run.kind === 'done'`：它代表「最近一次成功的生成」，而 `run.image` 上挂着的
+   * 那份清单生命周期与它同长 —— 切走再回来、点了历史图都还在，直到下一次生成 / 取消 /
+   * 清空历史才会消失。刷新页面后状态来自快照，没有清单 → 不显示（那是另一次会话的事）。
+   */
+  const planNotice = run.kind === 'done' ? generateNoticeOf(run.image) : undefined
+  /** 三份清单里有没有内容可讲（都空就整块不渲染，连包装层也不留）。 */
+  const hasPlanNotice = planNotice !== undefined
+    && planNotice.dropped.length + planNotice.overridden.length + planNotice.ignored.length > 0
 
   /**
    * 复制错误全文。
@@ -302,6 +417,14 @@ export function ResultStage(props: ResultStageProps): React.JSX.Element {
               <button className={`${css.btn} ${css.btnSm}`} type="button" onClick={props.onRegenerate}><RetryIcon />重新生成</button>
             </div>
           </div>
+          {/*
+            P2-3：摘要作为结果条自己的第三行（`.resultBar` 是 flex 纵向栈，行距 4px）。
+            **不能**放在 `.resultBar` 外面当 `.result` 的第四个格子：`.result` 是
+            `grid-template-rows: minmax(0,1fr) auto auto` 的三行网格，多出来的子节点会
+            落到历史条**下面**的隐式行里，位置正好错。
+            失败路径不进这里 —— 错误卡片自己带宿主的诊断行。
+          */}
+          {hasPlanNotice && planNotice !== undefined && <PlanNoticeLine notice={planNotice} />}
         </div>
       )}
 
@@ -650,8 +773,99 @@ function HistoryScroller(props: { children: React.ReactNode; itemCount: number }
   )
 }
 
+/**
+ * 历史条首屏最多渲染几张缩略图（老板 2026-11-29 性能项）。
+ *
+ * 依据：一台机器上实测历史到 165 张时，一次挂载会生成 165 个 `<button>` + 165 个
+ * `<img src=…?thumb=1>`。`loading="lazy"` 只让**远在视口外**的不发请求，但元素、
+ * 样式计算、`contain: layout paint` 层与 React 的协调成本仍按 165 份算。
+ * 80 张 ≈ 两行 × 40 列，横向约 3.2 屏（每屏约 10–11 列），足够「扫一眼最近生成」，
+ * 剩下的走「查看全部（共 N 张）」按需加载。
+ */
+const HISTORY_INITIAL = 80
+
+/** {@link HistoryItem} 的 props（刻意只有图片本身 + 两个布尔/回调，见 memo 的说明）。 */
+export interface HistoryItemProps {
+  /** 这个历史条目。 */
+  image: GeneratedImage
+  /** 它在列表里的序号（1 起，只用于 `alt`）。 */
+  index: number
+  /** 是不是舞台上正在展示的那张。 */
+  selected: boolean
+  /** 点它 → 换预览（**必须是稳定回调**，见 `HistoryStrip` 里的 ref 转发）。 */
+  onSelect: (image: GeneratedImage) => void
+  /** 右键它 → 交给上层开菜单（同上，必须稳定）。 */
+  onContextMenu?: (image: GeneratedImage, position: { x: number; y: number }) => void
+}
+
+/**
+ * 一个历史缩略图（`React.memo`）。
+ *
+ * 为什么要单独抽出来并 memo（P3 性能项）：历史条挂在 `ImageGenPanel` 里，而生图计时
+ * （每秒一次的 `elapsedSec`）、轻提示、优化中状态全在同一个组件上 —— 不 memo 的话
+ * 「生成中每秒一次」的重渲染会把 165 个缩略图（连同它们的 `<img>`）全部重新协调一遍。
+ *
+ * memo 的边界（什么情况下会重渲染）：
+ *  - `image` 引用变了（历史列表被宿主重读替换 / 某张的详情覆盖回来）；
+ *  - `selected` 翻转（只会影响「上一张」与「这一张」，共 2 个）；
+ *  - `index` 变了（列表顺序变了，只影响被挪动的那几个）；
+ *  - 回调引用变了 —— 所以 `HistoryStrip` 用 ref 转发把 `onSelect` / `onContextMenu`
+ *    做成**恒定引用**；否则外面每渲染一次都是新函数，memo 等于没做。
+ *
+ * 反过来说，`elapsedSec`、`toast`、`optimizing`、`preview.seconds` 这些**不在 props 里**
+ * 的状态怎么变都不会让这 80 个条目重渲染。
+ * @param props - 见 {@link HistoryItemProps}。
+ */
+const HistoryItem = memo(function HistoryItem(props: HistoryItemProps): React.JSX.Element {
+  const { image, index, selected, onSelect, onContextMenu } = props
+  return (
+    <button
+      type="button"
+      className={css.histItem}
+      aria-current={selected}
+      title={historyTitleOf(image)}
+      onClick={() => { onSelect(image) }}
+      onContextMenu={(event) => {
+        if (onContextMenu === undefined) return
+        // 接管浏览器默认菜单：历史图的右键菜单是本插件的功能位。
+        event.preventDefault()
+        onContextMenu(image, { x: event.clientX, y: event.clientY })
+      }}
+    >
+      <ImageOrArt image={image} variant="thumb" alt={thumbnailAltOf(index, image)} />
+      {/* 花费只在真的拿到 cost 时显示（批量只有首张带 cost，不推算、不占位）。 */}
+      {image.cost !== undefined && <span className={css.hcost}>{formatCost(image.cost)}</span>}
+    </button>
+  )
+})
+
 /** 底部历史条。 */
 export function HistoryStrip(props: HistoryStripProps): React.JSX.Element {
+  /** 当前渲染到第几张（「查看全部」之后 = 全部）。 */
+  const [limit, setLimit] = useState(HISTORY_INITIAL)
+  /**
+   * 稳定回调：外面（`ImageGenPanel`）每次渲染都会给一个新的箭头函数，直接传给
+   * `memo(HistoryItem)` 会让所有条目每次都重渲染。这里用 ref 转发成恒定引用。
+   */
+  const selectRef = useRef(props.onSelect)
+  const menuRef = useRef(props.onContextMenu)
+  useEffect(() => { selectRef.current = props.onSelect }, [props.onSelect])
+  useEffect(() => { menuRef.current = props.onContextMenu }, [props.onContextMenu])
+  const selectItem = useCallback((image: GeneratedImage): void => { selectRef.current(image) }, [])
+  const openMenu = useCallback((image: GeneratedImage, position: { x: number; y: number }): void => {
+    menuRef.current?.(image, position)
+  }, [])
+  // 上层根本没有右键菜单时传 undefined（传一个空函数会让 `props.onContextMenu === undefined`
+  // 的那个「什么都没发生」语义失守，也会让 memo 的 props 形状随上层变化）。
+  const contextMenu = props.onContextMenu === undefined ? undefined : openMenu
+  /*
+   * 列表被清空后回到首屏上限：清空 → 再生成几十张 → 不该因为上一轮点过「查看全部」
+   * 而一次渲染一整批。面板卸载 / 切模式的场景由组件重挂（`useState` 初值）自然重置。
+   */
+  useEffect(() => { if (props.items.length === 0) setLimit(HISTORY_INITIAL) }, [props.items.length])
+  const shown = props.items.length <= limit ? props.items : props.items.slice(0, limit)
+  const hidden = props.items.length - shown.length
+
   return (
     <div className={css.history}>
       <div className={css.historyHead}>
@@ -674,30 +888,43 @@ export function HistoryStrip(props: HistoryStripProps): React.JSX.Element {
         )}
         <button className={css.clear} type="button" onClick={props.onClear}>清空</button>
       </div>
-      <HistoryScroller itemCount={props.items.length}>
+      <HistoryScroller itemCount={shown.length}>
         <div className={css.historyStrip}>
           {props.items.length === 0 && (
             <span className={css.stageDesc}>还没有历史记录。</span>
           )}
-          {props.items.map((item) => (
-            <button
+          {shown.map((item, index) => (
+            <HistoryItem
               key={item.id}
-              type="button"
-              className={css.histItem}
-              aria-current={item.id === props.selectedId}
-              title={`${formatTime(item.createdAt)} · ${formatCost(item.cost)}（右键更多操作）`}
-              onClick={() => { props.onSelect(item) }}
-              onContextMenu={(event) => {
-                if (props.onContextMenu === undefined) return
-                // 接管浏览器默认菜单：历史图的右键菜单是本插件的功能位。
-                event.preventDefault()
-                props.onContextMenu(item, { x: event.clientX, y: event.clientY })
-              }}
-            >
-              <ImageOrArt image={item} variant="thumb" />
-              <span className={css.hcost}>{item.cost === undefined ? '—' : `$${item.cost.toFixed(4)}`}</span>
-            </button>
+              image={item}
+              index={index + 1}
+              selected={item.id === props.selectedId}
+              onSelect={selectItem}
+              {...contextMenu === undefined ? {} : { onContextMenu: contextMenu }}
+            />
           ))}
+          {hidden > 0 && (
+            <button
+              className={css.btn}
+              type="button"
+              style={{
+                width: THUMB_SIZE,
+                height: THUMB_SIZE,
+                padding: 4,
+                flexDirection: 'column',
+                gap: 2,
+                fontSize: 11.5,
+                lineHeight: '14px',
+                whiteSpace: 'normal',
+                textAlign: 'center',
+              }}
+              title={`还有 ${hidden} 张没渲染，点一下全部加载`}
+              onClick={() => { setLimit(props.items.length) }}
+            >
+              查看全部
+              <span>共 {props.items.length} 张</span>
+            </button>
+          )}
         </div>
       </HistoryScroller>
     </div>

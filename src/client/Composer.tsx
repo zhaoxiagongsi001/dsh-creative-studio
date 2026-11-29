@@ -7,7 +7,7 @@
  *   - 生成中时主按钮换成「取消」，且提示词与参数保持可读（用户要能看着改）。
  *   - 参考图只接受图片；超过上限直接拒绝并提示，不静默丢弃。
  */
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { CheckIcon, ChevronIcon, GearIcon, InfoIcon, ListIcon, PlusIcon, SparkIcon, StopIcon, WarnIcon } from './icons.tsx'
 import type { ModelOption, OutputFormat, ParameterField, ReferenceSlotPlan } from './types.ts'
 import { readPasteImages } from '../shared/paste.ts'
@@ -317,14 +317,6 @@ export interface ComposerProps {
    * 用户点了「添加」没反应，只能自己猜。可选 —— 不传就不提示，行为与旧版一致。
    */
   onNotice?: (text: string, kind?: 'ok' | 'err') => void
-  /**
-   * 配置里那段「额外参数」JSON 覆盖了哪些**面板上看得见**的字段（中文标签）。
-   *
-   * 宿主侧那段 JSON 是**最后无条件合并**的、优先级最高 —— 本机默认配置里就写着
-   * `output_compression: 90` 与 `background: "opaque"`，而这两个字段原来没有界面。
-   * 现在有了，用户会在面板上选 80、实际发 90。**生成前**就得说，别等他去翻诊断行。
-   */
-  overriddenFields?: string[]
 }
 
 /** 把字符数说成人话（参考图预算用）。 */
@@ -472,6 +464,13 @@ function ToggleField(props: {
 /** 左栏输入区。 */
 export function Composer(props: ComposerProps): React.JSX.Element {
   const fileInput = useRef<HTMLInputElement>(null)
+  /**
+   * 提示词框的外壳（不是 textarea）。
+   *
+   * 左栏根上的兜底 drop 靠它判断「这一下落在正文里还是别处」：落在正文里可能是
+   * 往提示词里插一段链接/文字（正常需求，不拦），落在别处就是浏览器要拿它导航。
+   */
+  const promptArea = useRef<HTMLDivElement>(null)
   const model = props.model
   const canReference = !props.notConfigured && (model?.supportsReferences ?? false)
   const refLimit = referenceLimit(model)
@@ -491,6 +490,17 @@ export function Composer(props: ComposerProps): React.JSX.Element {
   const usedChars = props.references.reduce((sum, item) => sum + item.dataUrl.length, 0)
   const budgetLeft = Math.max(0, MAX_REFERENCES_TOTAL_CHARS - usedChars)
   const overBudget = budgetLeft <= 0
+
+  /**
+   * 「现在不能生成」——主按钮与 Ctrl/⌘+Enter **共用这一份判断**。
+   *
+   * 为什么要抽成一份（2026-11-29 修的正是这个）：快捷键原来只拦了 `notConfigured`，
+   * 于是空提示词、生成中、该模型必填的底图没给，三条都能靠快捷键绕过去 ——
+   * 按钮是灰的、回车却能发，用户看到的就是「按了没反应」或「明明缺图还提交了」。
+   * 两处各写一遍条件，改一处忘另一处，迟早再漂。
+   */
+  const generateBlocked =
+    props.notConfigured || props.running || props.prompt.trim() === '' || missingRequired
 
   /**
    * 预算闸要用的两个 ref。
@@ -814,6 +824,98 @@ export function Composer(props: ComposerProps): React.JSX.Element {
   addFilesRef.current = addFiles
 
   /**
+   * 拖拽落点是哪个区（2026-11-29 P2-7）。
+   *
+   * 原来这两个区只接粘贴与文件选择框：把一张图片**拖进来**时，浏览器把它当成导航目标，
+   * 松手后渲染进程直接被换成那张图片 —— 面板整个不见了，用户只能重开。
+   * 所以必须接 dragover / drop，并且**无条件** `preventDefault()`：只有被拦过的
+   * dragover 才算合法落点，也只有这样才不会触发那条默认导航。
+   *
+   * `undefined` = 没在拖；`'prompt'` / `'refs'` = 当前悬停的落点（同一时刻只亮一个）。
+   *
+   * 做法与反推面板（`ReversePane.tsx` 的 `onDragOver` + `onDrop`）同一套，区别只有两点：
+   * 这里一次可以收多张（走 `addFiles`），并且拖进来时有高亮反馈。
+   */
+  const [dropZone, setDropZone] = useState<'prompt' | 'refs' | undefined>(undefined)
+
+  /** 这次拖拽带的是文件吗？拖选中的文字 / 链接时返回 false，交给浏览器照旧处理。 */
+  const dragHasFiles = (event: React.DragEvent): boolean => {
+    const types = event.dataTransfer?.types
+    return types !== undefined && Array.from(types).includes('Files')
+  }
+
+  /**
+   * 一次拖放的统一处理：挑图片 → 过前置条件 → 交给 {@link addFiles}
+   * （与粘贴、文件选择框**同一条路**，张数与预算的闸都在那边）。
+   *
+   * 提示分两种口径：整体收不下用 `err`（什么都没加），只跳过几个用 `ok`（图确实进来了）。
+   */
+  const receiveDrop = (files: FileList | undefined): void => {
+    const all = Array.from(files ?? [])
+    if (all.length === 0) {
+      noticeRef.current?.('这次拖动没带上文件，换一张图片再拖', 'err')
+      return
+    }
+    const images = all.filter((file) => file.type.startsWith('image/'))
+    if (images.length === 0) {
+      noticeRef.current?.(`只能拖入图片（png / jpg / webp 等），这次是 ${all.length} 个非图片文件`, 'err')
+      return
+    }
+    if (!canReference) {
+      noticeRef.current?.(
+        props.notConfigured ? '配置生图服务后可拖入参考图'
+          : model === undefined ? '正在读取模型能力，稍后再拖'
+            : '当前模型不支持参考图',
+        'err',
+      )
+      return
+    }
+    if (overBudget) {
+      noticeRef.current?.(`参考图总预算已满（${formatChars(MAX_REFERENCES_TOTAL_CHARS)}），先移除一张再拖`, 'err')
+      return
+    }
+    if (images.length < all.length) {
+      noticeRef.current?.(`拖来 ${all.length} 个文件，其中 ${all.length - images.length} 个不是图片，已跳过`, 'ok')
+    }
+    void addFilesRef.current(images)
+  }
+
+  /**
+   * 一个落点的事件组（提示词框 / 参考图区各一套：逻辑相同，只有高亮目标不同）。
+   *
+   * 高亮走 state 而不是 CSS `:hover`：dragleave 在「从缩略图划到旁边的按钮」时也会触发，
+   * 靠 CSS 会一直闪；这里在 dragleave 里先判断指针是否还在本区内，再决定熄不熄。
+   */
+  const dropHandlers = <T extends HTMLElement,>(zone: 'prompt' | 'refs'): React.DOMAttributes<T> => ({
+    onDragEnter: (event) => {
+      if (!dragHasFiles(event)) return
+      event.preventDefault()
+      if (canReference) setDropZone(zone)
+    },
+    onDragOver: (event) => {
+      if (!dragHasFiles(event)) return
+      event.preventDefault()
+      // 给光标加号（copy）：这是「会加进来」而不是「会替换掉」的语义。
+      event.dataTransfer.dropEffect = 'copy'
+      if (canReference) setDropZone(zone)
+    },
+    onDragLeave: (event) => {
+      const next = event.relatedTarget
+      // 指针还在本区内（只是划过了子元素）就不算离开 —— 否则高亮一闪一闪。
+      if (next instanceof Node && event.currentTarget.contains(next)) return
+      setDropZone((current) => (current === zone ? undefined : current))
+    },
+    onDrop: (event) => {
+      if (!dragHasFiles(event)) return
+      // 无条件拦住：这张图下面可能被拒（超上限 / 非图片），但也绝不能让浏览器把它打开。
+      event.preventDefault()
+      event.stopPropagation()
+      setDropZone(undefined)
+      receiveDrop(event.dataTransfer?.files)
+    },
+  })
+
+  /**
    * 参考图支持 Ctrl+V 粘贴（2026-11-15，对齐反推工作区的选图入口）。
    *
    * 行为规则只有一条是新的：**剪贴板里同时带文字时不拦**。从网页 / Word 复制一段
@@ -866,8 +968,40 @@ export function Composer(props: ComposerProps): React.JSX.Element {
     return () => { window.removeEventListener('paste', onPaste, true) }
   }, [canReference, model, props.notConfigured, refLimit, overBudget])
 
+  /*
+   * 兜底拦导航：上面两个区管「拖进来的图片怎么办」，这一层只管「别把界面弄丢」。
+   * 图片掉在参数区、生成条或左栏空白处时，浏览器默认会把它当链接打开 ——
+   * 渲染进程一换页，面板就没了（用户只能重启 DSH）。所以整栏都拦 dragover，
+   * 落点不在两个区时也照收进参考图（拖进面板就是要这张图）。
+   */
   return (
-    <section className={css.composer}>
+    <section
+      className={css.composer}
+      onDragOver={(event) => {
+        // 带文件进来时无条件拦：不 preventDefault 的 dragover 不算合法落点，
+        // 松手就会走默认行为（把图片当导航打开）。
+        if (dragHasFiles(event)) event.preventDefault()
+      }}
+      onDrop={(event) => {
+        if (dragHasFiles(event)) {
+          event.preventDefault()
+          // 与两个落点区一致：文件谁接住就归谁，别再冒泡给宿主那层（它也可能有
+          // document 级的落盘/挂附件处理，两边都收就会多出一份）。
+          event.stopPropagation()
+          setDropZone(undefined)
+          receiveDrop(event.dataTransfer?.files)
+          return
+        }
+        // 网页里的图 / 链接拖进来时带的是 `text/uri-list` 而不是文件：不拦也会导航过去，
+        // 面板同样消失。落在提示词框里是另一回事（那是要把链接插进正文），交给浏览器默认处理。
+        const target = event.target
+        if (target instanceof Node && promptArea.current?.contains(target) === true) return
+        const types = event.dataTransfer?.types
+        if (!Array.from(types ?? []).includes('text/uri-list')) return
+        event.preventDefault()
+        noticeRef.current?.('这是网页里的链接，不是图片文件；先另存成图片再拖进来', 'err')
+      }}
+    >
       {/*
        * 上：可滚动的内容区（提示词 / 参考图 / 生成 / 参数）。
        * 下：模型行与「连接配置」**固定在左栏底部、不参与滚动**。
@@ -883,9 +1017,17 @@ export function Composer(props: ComposerProps): React.JSX.Element {
       <div className={`${css.field} ${css.fieldPrompt}`}>
         <div className={css.fieldLabel}>
           提示词
-          <span className={css.hint}>Ctrl/⌘ + Enter 生成</span>
+          <span className={css.hint}>
+            {dropZone === 'prompt' ? '松开即加入参考图' : 'Ctrl/⌘ + Enter 生成'}
+          </span>
         </div>
-        <div className={css.promptWrap}>
+        {/* 拖拽落点之一是提示词框：拖进来的是图片，就顺手收成参考图（见 dropHandlers）。 */}
+        <div
+          ref={promptArea}
+          className={css.promptWrap}
+          data-drop={dropZone === 'prompt' ? 'on' : undefined}
+          {...dropHandlers<HTMLDivElement>('prompt')}
+        >
           <textarea
             className={css.prompt}
             spellCheck={false}
@@ -894,10 +1036,12 @@ export function Composer(props: ComposerProps): React.JSX.Element {
             placeholder="描述你想要的画面，例如：一只戴耳机的柴犬坐在窗边，午后阳光，胶片质感，景深浅…"
             onChange={(event) => { props.onPromptChange(event.target.value) }}
             onKeyDown={(event) => {
-              if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !props.notConfigured) {
-                event.preventDefault()
-                props.onGenerate()
-              }
+              if (!(event.ctrlKey || event.metaKey) || event.key !== 'Enter') return
+              // 与主按钮同一个表达式（generateBlocked）：发不出去就什么都不做。
+              // 这里**不** preventDefault —— 拦了却没发，用户会以为快捷键坏了。
+              if (generateBlocked) return
+              event.preventDefault()
+              props.onGenerate()
             }}
           />
           <div className={css.promptTools}>
@@ -933,7 +1077,9 @@ export function Composer(props: ComposerProps): React.JSX.Element {
       <div className={css.field}>
         <div className={css.fieldLabel}>
           参考图
-          <span className={css.hint} title={refHintFull()}>{refHint()}</span>
+          <span className={css.hint} title={refHintFull()}>
+            {dropZone === 'refs' ? '松开即添加' : refHint()}
+          </span>
         </div>
         {/*
           提示词要求的参考图分工（需求 FR-7.3 / FR-9.2）：反推交接过来才有。
@@ -946,12 +1092,19 @@ export function Composer(props: ComposerProps): React.JSX.Element {
             {slots.some((slot) => slot.needFullBody) ? '（标「人物」的那张要能看清全身）' : ''}
           </div>
         )}
-        <div className={css.refGrid}>
+        {/* 拖拽落点之二：整个缩略图网格（含「添加」按钮）都能落图。 */}
+        <div
+          className={css.refGrid}
+          data-drop={dropZone === 'refs' ? 'on' : undefined}
+          {...dropHandlers<HTMLDivElement>('refs')}
+        >
           {props.references.map((reference, position) => {
             const slot = slots.find((item) => item.index === position + 1)
             return (
               <div className={css.refThumb} key={reference.id} title={slot === undefined ? reference.note ?? reference.name : `${slot.index} ${slot.label}${reference.note === undefined ? '' : ` · ${reference.note}`}`}>
-                <img src={reference.dataUrl} alt="" style={{ display: 'block', width: '100%', height: '100%', objectFit: 'cover' }} />
+                {/* draggable=false：缩略图默认可拖，拖出去松手会让浏览器**导航到那个
+                    data URL**（面板被换成一张图）。这一张不需要拖，直接关掉。 */}
+                <img draggable={false} src={reference.dataUrl} alt="" style={{ display: 'block', width: '100%', height: '100%', objectFit: 'cover' }} />
                 <button className={css.rm} type="button" aria-label="移除参考图" onClick={() => { props.onRemoveReference(reference.id) }}>
                   ✕
                 </button>
@@ -1012,7 +1165,7 @@ export function Composer(props: ComposerProps): React.JSX.Element {
               <button
                 className={`${css.btn} ${css.btnPrimary} ${css.btnLg}`}
                 type="button"
-                disabled={props.notConfigured || props.prompt.trim() === '' || missingRequired}
+                disabled={generateBlocked}
                 onClick={props.onGenerate}
               >
                 <SparkIcon />
@@ -1086,13 +1239,6 @@ export function Composer(props: ComposerProps): React.JSX.Element {
             {hiddenCore.length > 0 && ` · 未声明：${hiddenCore.join('、')}`}
           </span>
         </div>
-        {(props.overriddenFields?.length ?? 0) > 0 && (
-          <div className={css.paramsNoteWarn}>
-            <WarnIcon size={12} />
-            「连接配置 → 额外参数」里写死了 {props.overriddenFields!.join('、')}，它会**覆盖**面板上选的值
-            （那段 JSON 最后合并、优先级最高）。想让面板说了算，就把这几个键从那段 JSON 里删掉。
-          </div>
-        )}
         {transparentMismatch && (
           <div className={css.paramsNoteWarn}>
             <WarnIcon size={12} />

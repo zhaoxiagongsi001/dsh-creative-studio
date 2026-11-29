@@ -28,6 +28,14 @@ function check(name, ok, detail) {
 
 const mod = await import(pathToFileURL(path.join(root, 'lib', 'index.js')).href)
 
+/*
+ * 请求层计划是纯函数（`planGeneration` 不碰网络），直接 import `src` 里的实现：
+ * 本轮的作业不跑 `build`（会和并行改入口/客户端的作业抢 `lib/`），拿旧产物测
+ * 新逻辑只会测了个寂寞。
+ */
+const providersSrc = await import(pathToFileURL(path.join(root, 'src', 'providers.ts')).href)
+const configSrc = await import(pathToFileURL(path.join(root, 'src', 'config-store.ts')).href)
+
 // ------------------------------------------------------- 假 webServer 装配
 
 /** 注册表：{ kind, path, handler }[]，与 DSH 的 webServer 契约同形。 */
@@ -148,7 +156,8 @@ const draft = await hit('GET', '/dsh-creative/draft')
 check('GET /draft 200', draft.status === 200, String(draft.status))
 check('/draft 回草稿对象', typeof draft.body?.draft === 'object', JSON.stringify(draft.body)?.slice(0, 100))
 
-const logs = await hit('GET', '/dsh-creative/logs?limit=5')
+// 取全量缓冲：缩略图队列会在启动日志之后追加 warn，只取 5 条会把「已挂载」那条挤掉。
+const logs = await hit('GET', '/dsh-creative/logs?limit=200')
 check('GET /logs 200', logs.status === 200, String(logs.status))
 check('/logs 回日志列表', Array.isArray(logs.body?.entries ?? logs.body?.logs), Object.keys(logs.body ?? {}).join(','))
 // 落盘在沙箱内会因 EPERM 失败（真实 DSH 进程有权限），但内存缓冲必须照常有记录。
@@ -417,6 +426,132 @@ if (typeof firstId === 'string' && firstId !== '') {
 } else {
   check('历史里至少有一张图（用于测 /image）', false, 'history 为空')
 }
+
+// ---------------------------------------- 请求层：合并语义 / 白名单 / gemini（2026-11-29）
+//
+// 钉死三个已确认的缺陷：extraJson 无条件覆盖面板 background；params===undefined
+// 时「全放行」导致未知模型发全量字段；gemini 把额外参数平铺到顶层每次 400。
+
+const baseInput = {
+  prompt: 'smoke',
+  model: 'smoke/model',
+  aspectRatio: '1:1',
+  resolution: '2K',
+  count: 1,
+  quality: '',
+  references: [],
+  extra: {},
+}
+const planSettings = (protocol, extraJson, supportsStreaming) => ({
+  protocol,
+  baseUrl: 'https://example.invalid/api/v1',
+  outputFormat: 'png',
+  extraJson,
+  ...(supportsStreaming === undefined ? {} : { supportsStreaming }),
+})
+
+// a) 面板背景必须压住额外参数里的同名键
+const panelBackground = providersSrc.planGeneration(
+  { ...baseInput, extra: { background: 'auto' } },
+  planSettings('openrouter', '{\n  "background": "opaque"\n}'),
+  'sk-smoke',
+  { background: { type: 'boolean' } },
+)
+check('面板背景不被额外参数覆盖（body.background=auto）', panelBackground.body.background === 'auto', JSON.stringify(panelBackground.body.background))
+check('被面板压住的配置键记进 ignored', Array.isArray(panelBackground.ignored) && panelBackground.ignored.includes('background'), JSON.stringify(panelBackground.ignored))
+check('同一个键不会再被记成 overridden', !panelBackground.overridden.includes('background'), JSON.stringify(panelBackground.overridden))
+
+// 面板提交过、但被能力表裁掉的键同样归面板所有：配置不能悄悄换成别的值
+const droppedPanelKey = providersSrc.planGeneration(
+  { ...baseInput, extra: { background: 'auto' } },
+  planSettings('openrouter', '{\n  "background": "opaque"\n}'),
+  'sk-smoke',
+  {},
+)
+check(
+  '面板字段被裁时配置也不能顶替（记 ignored）',
+  !('background' in droppedPanelKey.body) && droppedPanelKey.ignored.includes('background'),
+  JSON.stringify({ body: droppedPanelKey.body.background, ignored: droppedPanelKey.ignored }),
+)
+
+// b) 没有能力表（custom / 未知模型）只发核心白名单
+const noTable = providersSrc.planGeneration(
+  { ...baseInput, extra: { background: 'auto', size: '2K', seed: '42', stream: 'true' } },
+  planSettings('custom', '{}', true),
+  'sk-smoke',
+  undefined,
+)
+const noTableKeys = ['background', 'size', 'seed', 'stream']
+check(
+  '无能力表时不发 background/size/seed/stream',
+  noTableKeys.every((key) => !(key in noTable.body)),
+  JSON.stringify(noTable.body),
+)
+check(
+  '无能力表时核心字段照发（model/prompt/n/aspect_ratio/resolution/output_format）',
+  ['model', 'prompt', 'n', 'aspect_ratio', 'resolution', 'output_format'].every((key) => key in noTable.body),
+  JSON.stringify(Object.keys(noTable.body)),
+)
+check(
+  '无能力表时被裁字段如实记 dropped',
+  noTableKeys.every((key) => noTable.dropped.some((item) => item.startsWith(key))),
+  JSON.stringify(noTable.dropped),
+)
+
+// c) gemini 请求体顶层只允许 contents / generationConfig
+const gemini = providersSrc.planGeneration(
+  baseInput,
+  planSettings('gemini', '{\n  "provider": { "sort": "price" }\n}'),
+  'sk-smoke',
+  undefined,
+)
+const geminiTopKeys = Object.keys(gemini.body).sort().join(',')
+check('gemini 请求体顶层只有 contents/generationConfig', geminiTopKeys === 'contents,generationConfig', geminiTopKeys)
+check('gemini 把额外参数记进 ignored 而不是塞进 body', gemini.ignored.includes('provider'), JSON.stringify(gemini.ignored))
+check(
+  'gemini 的 dropped 写明协议不支持额外参数',
+  gemini.dropped.some((item) => item.includes('gemini 协议不支持额外参数')),
+  JSON.stringify(gemini.dropped),
+)
+
+// d) 四协议 ignored / overridden 形状与语义一致（配置键不静默丢失）
+const protocolPlans = ['openrouter', 'openai', 'gemini', 'custom'].map((protocol) =>
+  providersSrc.planGeneration(
+    baseInput,
+    planSettings(protocol, '{\n  "provider": { "sort": "price" }\n}'),
+    'sk-smoke',
+    protocol === 'openrouter' ? { provider: { type: 'boolean' } } : undefined,
+  ),
+)
+check(
+  '四协议 ignored / overridden 都是数组',
+  protocolPlans.every((plan) => Array.isArray(plan.ignored) && Array.isArray(plan.overridden)),
+  JSON.stringify(protocolPlans.map((plan) => [Array.isArray(plan.ignored), Array.isArray(plan.overridden)])),
+)
+check(
+  '四协议都不静默吞掉配置键（provider 要么进 body 要么进 ignored）',
+  protocolPlans.every((plan) => 'provider' in plan.body || plan.ignored.includes('provider')),
+  JSON.stringify(protocolPlans.map((plan) => ({ body: 'provider' in plan.body, ignored: plan.ignored }))),
+)
+check(
+  '同一键不会既记 ignored 又记 overridden',
+  protocolPlans.every((plan) => plan.overridden.every((key) => !plan.ignored.includes(key))),
+  JSON.stringify(protocolPlans.map((plan) => [plan.ignored, plan.overridden])),
+)
+
+// 配置版本 2：旧出厂额外参数迁移、用户自改的保留、短 Key 不回显
+check('配置版本号升到 2', configSrc.CONFIG_VERSION === 2, String(configSrc.CONFIG_VERSION))
+check(
+  '旧出厂额外参数迁移成只留 provider',
+  configSrc.coerceSettings({ extraJson: configSrc.LEGACY_DEFAULT_EXTRA_JSON }).extraJson === configSrc.DEFAULT_EXTRA_JSON,
+  configSrc.coerceSettings({ extraJson: configSrc.LEGACY_DEFAULT_EXTRA_JSON }).extraJson,
+)
+check(
+  '用户自改的额外参数原样保留',
+  configSrc.coerceSettings({ extraJson: '{"seed":7}' }).extraJson === '{"seed":7}',
+  configSrc.coerceSettings({ extraJson: '{"seed":7}' }).extraJson,
+)
+check('短 Key（<=6 字符）只给固定掩码，不回显', configSrc.maskKey('sk-123') === '••••', configSrc.maskKey('sk-123'))
 
 // ------------------------------------------------------------- 收尾
 

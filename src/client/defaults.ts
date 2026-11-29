@@ -20,7 +20,10 @@ export const DEFAULT_CONFIG: PanelConfig = {
   // 空 = 首帧先按「不自动另存」渲染，宿主那份真实默认值到达后即覆盖它。
   // v0.1.0 这里硬编码过作者本机路径，已移除：它既泄漏本机目录结构，在别的机器上也是无效路径。
   autoSaveDir: '',
-  extraJson: '{\n  "background": "opaque",\n  "output_compression": 90,\n  "provider": { "sort": "price" }\n}',
+  // 与宿主出厂默认（配置版本 2）逐字一致：只留路由偏好。
+  // `background` / `output_compression` 已从默认里删掉 —— 面板上有了这两项的控件，
+  // 而「额外参数」是最后无条件合并的，默认里留着就会把用户选的值永久压回旧值。
+  extraJson: '{\n  "provider": { "sort": "price" }\n}',
   timeoutSec: 180,
   outputFormat: 'png',
   // 空 = 默认技能目录（宿主解析）；首帧不需要知道具体路径。

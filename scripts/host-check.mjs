@@ -137,8 +137,13 @@ check('docs/person-replace-spec.md 存在', existsSync(path.join(root, 'docs/per
 {
   const thumbsSource = await readText('src/thumbs.ts')
   const indexSource = await readText('src/index.ts')
-  check('缩略图超时会 kill 子进程（不做进程泄漏）', /child\.kill\(\)/u.test(thumbsSource) && /clearTimeout\(timeout\)/u.test(thumbsSource))
-  check('ffmpeg 不可用可恢复（不是一票否决到重启）', /ffmpegRetryAt/u.test(thumbsSource) && /FFMPEG_RETRY_MS/u.test(thumbsSource))
+  /*
+   * 2026-11-29：缩略图队列重写后变量名变了（`child` → `spawned`、`ffmpegRetryAt` →
+   * `ffmpegSilentUntil` + `schedulePump`）。断言钉的仍是那两件**行为**：
+   * 超时必须 kill 子进程；静默期必须自己醒来，不能一票否决到重启。
+   */
+  check('缩略图超时会 kill 子进程（不做进程泄漏）', /\.kill\(\)/u.test(thumbsSource) && /clearTimeout\(timeout\)/u.test(thumbsSource))
+  check('ffmpeg 不可用可恢复（不是一票否决到重启）', /ffmpegSilentUntil/u.test(thumbsSource) && /schedulePump\(ffmpegSilentUntil\)/u.test(thumbsSource))
   /*
    * 2026-11-21 真机回归护栏：「客户端走了」的兜底判断里**绝对不能**出现 `req.destroyed`。
    *

@@ -338,6 +338,18 @@
 
 .promptWrap:focus-within { border-color: var(--dsw-alias-state-business-primary); }
 
+/*
+ * 拖拽落点高亮（2026-11-29 P2-7）。
+ *
+ * 提示词框与参考图区都接图，拖进来时就地亮起来；松手后走 `addFiles`（与粘贴、
+ * 文件选择框同一条路）。用 `data-drop` 属性而不是 `:hover`：拖拽期间 dragleave
+ * 在子元素之间会反复触发，高亮的开关由 JS 判断指针是否还在本区内。
+ */
+.promptWrap[data-drop='on'] {
+  border-color: var(--dsw-alias-state-business-primary);
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
 /* 提示词输入框：吃掉外壳里除工具条以外的全部高度。
  * 不再保留 `resize: vertical` —— 高度已经由版面自适应，拖拽手柄会和 flex 打架。 */
 .prompt {
@@ -378,6 +390,18 @@
 
 /* 参考图 */
 .refGrid { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/*
+ * 参考图区的拖拽落点（2026-11-29 P2-7）。
+ *
+ * 用 `outline` 而不是 `border`：outline 不占位，拖拽过程中不会让这一块的高度跳动
+ * 一下（缩略图网格一变高，下面的生成条就跟着抖）。
+ */
+.refGrid[data-drop='on'] {
+  border-radius: var(--dsw-radius-sm);
+  outline: 2px dashed var(--dsw-alias-state-business-primary);
+  outline-offset: 2px;
+}
 
 .refAdd {
   width: 68px;
@@ -506,6 +530,20 @@
 
 .select:hover { border-color: var(--dsw-alias-border-l4); }
 
+/*
+ * 参数下拉的键盘焦点（2026-11-29 P3-3）。
+ *
+ * 内层 `<select>` 的 `outline: 0` 把原生焦点环关掉了，只剩 border 变色 —— Tab 过来
+ * 几乎看不出来。边框色与 `.paramInput:focus-within` 同口径；焦点环只在**键盘聚焦**时
+ * （`:focus-visible`）加，鼠标点选不闪一圈环。
+ */
+.select:focus-within { border-color: var(--dsw-alias-state-business-primary); }
+
+.select:has(> select:focus-visible) {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: 1px;
+}
+
 .select > .chev {
   position: absolute;
   right: 7px;
@@ -577,12 +615,22 @@
   display: flex;
   align-items: flex-start;
   gap: 5px;
-  font-size: 11.5px;
-  line-height: 15px;
-  color: var(--dsw-alias-state-warning-primary, #dd8629);
+  /* 2026-11-29 P3-2：11.5px 是左栏最小的一档，混在参数说明里读不出来；提到 12px，
+   * 与 `.savedTag` 同一档。 */
+  font-size: 12px;
+  line-height: 17px;
+  /* 对比度整改，手法与 `.savedTag` 一致（同一档「往墨色压」的做法）：
+   * 原来直接用 warn 橙 #dd8629，白底只有 2.79:1，远低于 4.5:1。这里把它与
+   * neutral-bluish-1000（#0f1115）按 60/40 混合 → #8b5721，白底 6.03:1、
+   * 次浅底 bluish-50 上 5.77:1，警示语义（暖橙）保留，只是压深到能读。 */
+  color: color-mix(in srgb, var(--dsw-alias-state-warning-primary, #dd8629) 60%, var(--dsw-static-neutral-bluish-1000));
 }
 
-.paramsNoteWarn > svg { flex: none; margin-top: 1px; }
+/* 深色底反过来：深色面板上原橙已经是 6.53:1，color-mix 会把它压成暗棕，
+ * 所以覆盖回原值（与 `.savedTag` 的深色覆盖同一个道理）。 */
+body[data-ds-dark-theme] .paramsNoteWarn { color: var(--dsw-alias-state-warning-primary, #dd8629); }
+
+.paramsNoteWarn > svg { flex: none; margin-top: 2px; }
 
 /* 开关参数（`stream` 已下线，保留给将来模型新声明的 boolean 字段），与 .select 同高 */
 .toggle {
@@ -1440,6 +1488,33 @@ body[data-ds-dark-theme] .savedTag { color: var(--dsw-alias-state-success-primar
   min-height: 0;
   overscroll-behavior: contain;
 }
+
+/*
+ * 保存失败提示（2026-11-29 P2-6）。
+ *
+ * 为什么必须落在弹层里：失败原来只走 toast，而弹层的 `.overlay` 是 `z-index: 50`
+ * 的整片遮罩 —— toast 在它下面就等于没提示，用户点「保存」看不到任何反应，
+ * 只能反复点。这块固定贴在操作区上方，永远在视野里。
+ *
+ * 配色沿用 `.guide` 的 warn 三件套（描边 / 底色 / 图标）：文字用 label-primary，
+ * 不用 warn 橙压浅橙底（那只有 2.6:1）。
+ */
+.modalError {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 20px 10px;
+  padding: 8px 10px;
+  border-radius: var(--dsw-radius-sm);
+  border: 1px solid var(--dsw-alias-state-warn-secondary);
+  background: var(--dsw-alias-state-warn-tertiary);
+  color: var(--dsw-alias-label-primary);
+  font-size: 12.5px;
+  line-height: 18px;
+}
+
+.modalError > svg { flex: none; margin-top: 2px; color: var(--dsw-alias-state-warn-primary); }
 
 .modalFoot {
   display: flex;

@@ -10,7 +10,8 @@
  *     `1536 × 864` 这种角标必须是量出来的 —— 按比例估算是编数据，一旦和真图对不上
  *     就是在骗用户。所以这里解析 PNG/JPEG/WebP 的文件头拿真实宽高（约 40 行）。
  */
-import { copyFile, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { copyFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { historyIndexPath, imageOutDir } from './config-store.ts'
 import { hostLog } from './log-store.ts'
 
@@ -204,26 +205,76 @@ function withIndexLock<T>(task: () => Promise<T>): Promise<T> {
 }
 
 /**
+ * 进程内索引缓存（2026-11-29 加）。
+ *
+ * 面板一次挂载会打几十到上百个 `/image/<id>` 请求（缩略图缺缓存时还要回原图），
+ * 每个请求原来都要 `readFile` + `JSON.parse` 一遍 `index.json`（165 条约 70 KB）。
+ * 内容一个字都没变，却重复解析上百次 —— 这是那条路径上最贵的一笔纯 CPU 开销。
+ *
+ * 失效条件是 **{mtimeMs, size} 双条件**：
+ *  - 本进程的每一次写入都在 {@link writeImageIndex} 成功后**主动**拍掉缓存，
+ *    所以永远不会读到自己写之前的旧快照；
+ *  - 外部进程（另一个 DSH 实例、手工编辑）改了文件时 mtime 或 size 至少变一个。
+ *    双条件比只看 mtime 稳：Windows 上 mtime 只到毫秒，同一毫秒内等长改写会漏。
+ *
+ * 缓存里的条目对象是**共享**的：读路径只许读。需要就地改的（`unshift`、合并字段）
+ * 都在 {@link readImageIndex} 返回的**新数组**副本上做。
+ */
+interface IndexCacheEntry {
+  /** 缓存对应的文件 mtime（毫秒）。 */
+  mtimeMs: number
+  /** 缓存对应的文件字节数。 */
+  size: number
+  /** 解析结果（最新在前）。 */
+  entries: StoredImage[]
+}
+
+/** 当前缓存；undefined = 没有（下次读重新解析）。 */
+let indexCache: IndexCacheEntry | undefined
+
+/**
  * 只读快照，**不加锁**。
  * 只给临界区内部（{@link withIndexLock} 的回调里）用；外部一律用 `readImageIndex()`。
+ *
+ * ⚠️ 命中缓存时返回的是**缓存里那个数组本身**：只能读。要在上面 `unshift` / 替换
+ * 元素（写索引的两处）必须先 `[...]` 复制一份，否则会把缓存改脏 —— 缓存只允许由
+ * {@link writeImageIndex} 的主动失效来重建。
  */
 async function readImageIndexUnlocked(): Promise<StoredImage[]> {
+  const file = historyIndexPath()
+  // 先 stat（一次系统调用）：命中缓存时省掉 readFile + JSON.parse 这一整段。
+  let info: { mtimeMs: number; size: number }
+  try {
+    info = await stat(file)
+  } catch {
+    // 索引不存在：缓存也一定过期了。
+    indexCache = undefined
+    return []
+  }
+  const cached = indexCache
+  if (cached !== undefined && cached.mtimeMs === info.mtimeMs && cached.size === info.size) return cached.entries
   let text: string
   try {
-    text = await readFile(historyIndexPath(), 'utf8')
+    text = await readFile(file, 'utf8')
   } catch {
+    indexCache = undefined
     return []
   }
+  let entries: StoredImage[] = []
   try {
     const parsed: unknown = JSON.parse(text)
-    if (!Array.isArray(parsed)) return []
-    return parsed.filter((item): item is StoredImage =>
-      typeof item === 'object' && item !== null
-      && typeof (item as StoredImage).id === 'string'
-      && typeof (item as StoredImage).fileName === 'string')
+    if (Array.isArray(parsed)) {
+      entries = parsed.filter((item): item is StoredImage =>
+        typeof item === 'object' && item !== null
+        && typeof (item as StoredImage).id === 'string'
+        && typeof (item as StoredImage).fileName === 'string')
+    }
   } catch {
-    return []
+    // 索引写坏了：当作空索引（与改造前一致），下次写入会整体重建。
+    entries = []
   }
+  indexCache = { mtimeMs: info.mtimeMs, size: info.size, entries }
+  return entries
 }
 
 // --------------------------------------------------------------- 索引读写
@@ -233,9 +284,13 @@ async function readImageIndexUnlocked(): Promise<StoredImage[]> {
  *
  * 走写锁队列：不是为了「读到一致快照」（rename 本身已保证），而是为了在本进程内
  * **不与该次写入的 rename 撞车**（Windows 上 rename 覆盖被打开的文件会 EPERM）。
+ *
+ * 返回的是**新数组**（元素仍是缓存里那批只读条目）：调用方 `unshift` / `splice`
+ * 不会改到缓存本身 —— 缓存只由 {@link writeImageIndex} 的失效与重建维护。
  */
 export async function readImageIndex(): Promise<StoredImage[]> {
-  return withIndexLock(readImageIndexUnlocked)
+  const entries = await withIndexLock(readImageIndexUnlocked)
+  return [...entries]
 }
 
 /**
@@ -288,6 +343,8 @@ async function writeImageIndex(entries: StoredImage[]): Promise<void> {
   try {
     await writeFile(temp, `${JSON.stringify(entries.slice(0, MAX_INDEX_ENTRIES), null, 2)}\n`, 'utf8')
     await renameWithRetry(temp, file)
+    // 主动失效：下一次读立刻按新文件的 {mtimeMs, size} 重建，绝不会读到写之前的旧快照。
+    indexCache = undefined
   } catch (error) {
     await rm(temp, { force: true }).catch(() => {})
     const message = `写图片索引失败（${file}）：${error instanceof Error ? error.message : String(error)}`
@@ -307,7 +364,8 @@ async function writeImageIndex(entries: StoredImage[]): Promise<void> {
  */
 export async function patchIndexEntry(id: string, patch: Partial<StoredImage>): Promise<StoredImage | undefined> {
   return withIndexLock(async () => {
-    const index = await readImageIndexUnlocked()
+    // 复制一份再改：`readImageIndexUnlocked` 命中缓存时给的是缓存数组本身。
+    const index = [...await readImageIndexUnlocked()]
     const at = index.findIndex((entry) => entry.id === id)
     if (at < 0) return undefined
     const next = { ...index[at]!, ...patch }
@@ -322,11 +380,20 @@ function trimTrailingSlash(value: string): string {
   return value.trim().replace(/[\\/]+$/u, '')
 }
 
+/** 目标目录里最多试几个同名序号（与 {@link writeUniqueImage} 同一口径）。 */
+const COPY_ATTEMPTS = 50
+
 /**
  * 把已落盘的图再复制一份到指定目录。
  *
  * 两个用途：① 出图后自动另存到工作区目录（A8 的后半句）；
  * ② 面板上「保存」按钮的手动保存。目标目录不存在会自动创建。
+ *
+ * **同名绝不覆盖**（2026-11-29 修）：原来是直接 `copyFile`，目标目录里已有同名文件
+ * 就被静默盖掉 —— 老板手动另存过、改过名、或另一台机器同步过来的同名图会凭空少一张。
+ * 现在用 `COPYFILE_EXCL` 独占复制，撞名就按 `-2`、`-3`… 找下一个空位，
+ * 与 `out/` 的 {@link writeUniqueImage} 是同一套命名纪律。
+ *
  * @param entry - 索引条目。
  * @param directory - 目标目录（不是完整文件路径）。
  * @returns 落地后的完整路径。
@@ -338,10 +405,25 @@ export async function copyImageTo(entry: StoredImage, directory: string): Promis
   // 与 out/ 是同一个目录时不必复制 —— 返回原路径，免得把「同一份文件」写成两条记录。
   if (dir.toLowerCase() === trimTrailingSlash(imageOutDir()).toLowerCase()) return entry.savedPath
 
-  const target = `${dir}\\${entry.fileName}`
   await mkdir(dir, { recursive: true })
-  await copyFile(entry.savedPath, target)
-  return target
+  // 拆成主干 + 扩展名（含点），`-2` 要插在扩展名之前：`xxx-2.png` 而不是 `xxx.png-2`。
+  const dot = entry.fileName.lastIndexOf('.')
+  const base = dot > 0 ? entry.fileName.slice(0, dot) : entry.fileName
+  const extension = dot > 0 ? entry.fileName.slice(dot) : ''
+  for (let attempt = 0; attempt < COPY_ATTEMPTS; attempt += 1) {
+    const name = attempt === 0 ? `${base}${extension}` : `${base}-${attempt + 1}${extension}`
+    const target = `${dir}\\${name}`
+    try {
+      // COPYFILE_EXCL：目标已存在就报 EEXIST，**不会覆盖**（并发下也安全）。
+      await copyFile(entry.savedPath, target, constants.COPYFILE_EXCL)
+      return target
+    } catch (error) {
+      const code = (error as { code?: string }).code
+      // 只有「已存在」才换名重试；其余（权限、磁盘满、源文件不在了）立刻上抛，不要吞。
+      if (code !== 'EEXIST') throw error
+    }
+  }
+  throw new Error(`同一张图在 ${dir} 里已有 ${COPY_ATTEMPTS} 个同名副本，请清理后重试`)
 }
 
 /** 一次落盘的入参。 */
@@ -453,7 +535,8 @@ export async function saveGeneratedImage(input: SaveInput): Promise<StoredImage>
   // 互斥，不会再拿过时快照把别人刚加进去的条目覆盖掉。
   // 图片文件本身在锁外写：文件名带时间戳与序号、各写各的，不必占着锁做磁盘 IO。
   return withIndexLock(async () => {
-    const index = await readImageIndexUnlocked()
+    // 复制一份再 unshift：`readImageIndexUnlocked` 命中缓存时给的是缓存数组本身。
+    const index = [...await readImageIndexUnlocked()]
     index.unshift(entry)
     await writeImageIndex(index)
     return entry

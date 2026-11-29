@@ -108,6 +108,15 @@ export interface PanelDraft {
    * 可选字段：旧草稿没有它 → `undefined`，行为与本改动前一致（`DRAFT_VERSION` 保持 1）。
    */
   referenceSlots?: ReferenceSlotPlan[]
+  /**
+   * 用户手改过的参数键（`background` / `output_format` / `aspectRatio` …）。
+   *
+   * 为什么要落盘（2026-11-29，P2-4）：配置里的「输出格式」只在用户**没动过**该字段时
+   * 才优先；如果这份标记不跨重启保留，重启后用户改过的格式又会被配置值盖回去，
+   * 表现就是「我明明选过」。可选字段：旧草稿没有它 → `{}`，行为与升级前一致，
+   * `DRAFT_VERSION` 因此保持 1。
+   */
+  touchedFields?: Record<string, true>
   /** 服务端写入时间（毫秒）。 */
   updatedAt: number
 }
@@ -138,6 +147,7 @@ export function emptyPanelDraft(): PanelDraft {
     // 三态里「没有」就是明确的 `[]`。
     pendingReferences: [],
     referenceSlots: [],
+    touchedFields: {},
     updatedAt: 0,
   }
 }
@@ -245,6 +255,19 @@ export function coercePanelDraft(raw: unknown): PanelDraft {
     }
   }
 
+  /*
+   * 手改标记：只认 `true`，键长与数量都收敛。它是「用户动过没有」的布尔位，
+   * 不存值本身（值在 params/extra 里），所以收敛规则可以很窄。
+   */
+  const touchedFields: Record<string, true> = {}
+  if (typeof source.touchedFields === 'object' && source.touchedFields !== null) {
+    for (const [key, value] of Object.entries(source.touchedFields as Record<string, unknown>)) {
+      if (Object.keys(touchedFields).length >= MAX_DRAFT_EXTRA) break
+      if (key === '' || key.length > 64 || value !== true) continue
+      touchedFields[key] = true
+    }
+  }
+
   return {
     version: DRAFT_VERSION,
     prompt: draftText(source.prompt, MAX_DRAFT_PROMPT),
@@ -261,6 +284,7 @@ export function coercePanelDraft(raw: unknown): PanelDraft {
     pendingReferences: coercePendingReferences(source.pendingReferences),
     // 参考图角色标签：旧文件没有 → `[]`（面板照旧显示「底图」）。
     referenceSlots: coerceReferenceSlots(source.referenceSlots),
+    touchedFields,
     updatedAt: typeof source.updatedAt === 'number' && Number.isFinite(source.updatedAt) ? source.updatedAt : 0,
   }
 }

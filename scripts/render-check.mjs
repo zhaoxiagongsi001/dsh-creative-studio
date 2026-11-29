@@ -887,7 +887,9 @@ check(
   // M2：判据看「完整字段」而不是 prompt 是否为空。
   check('M2 用 hasFullDetail 判断是否需要取详情', /export function hasFullDetail/u.test(apiText) && /hasFullDetail\(/u.test(panelText))
   // M4：覆盖表有上限，不许无限增长。
-  check('M4 详情覆盖表有上限', /ids\.length > 64/u.test(panelText))
+  // 2026-11-29：覆盖表改成 LRU 20（`DETAIL_CACHE_LIMIT`），断言钉「有上限且不超过 64」。
+  const detailLimit = /DETAIL_CACHE_LIMIT\s*=\s*(\d+)/u.exec(panelText)
+  check('M4 详情覆盖表有上限', detailLimit !== null && Number(detailLimit[1]) <= 64, detailLimit?.[0] ?? '未找到 DETAIL_CACHE_LIMIT')
 }
 
 // 侧栏那一行的 label 是函数：壳每次取都会调，第二次取必须还是同一个值。

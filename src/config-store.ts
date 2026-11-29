@@ -74,7 +74,24 @@ export const PROTOCOLS: readonly Protocol[] = ['openrouter', 'openai', 'gemini',
 export const OUTPUT_FORMATS: readonly OutputFormat[] = ['png', 'jpeg', 'webp', 'svg']
 
 /** 配置文件格式版本，供将来迁移用。 */
-export const CONFIG_VERSION = 1
+export const CONFIG_VERSION = 2
+
+/**
+ * 出厂默认的「额外参数」（配置版本 2）。
+ *
+ * 为什么删掉 `background` / `output_compression`：这两项现在面板上有控件了，
+ * 而额外参数的旧语义是「无条件覆盖同名请求字段」—— 于是默认配置会把面板的
+ * 背景选择永久压成 opaque（2026-11-29 修）。这里只留路由偏好。
+ */
+export const DEFAULT_EXTRA_JSON = '{\n  "provider": { "sort": "price" }\n}'
+
+/**
+ * 配置版本 1 的出厂默认值（逐字保留，含换行）。
+ *
+ * 只用于迁移判定：磁盘上的 `extraJson` 与它**逐字一致**才说明是旧默认值，
+ * 换成 {@link DEFAULT_EXTRA_JSON}；用户改过的任何一份都原样不动。
+ */
+export const LEGACY_DEFAULT_EXTRA_JSON = '{\n  "background": "opaque",\n  "output_compression": 90,\n  "provider": { "sort": "price" }\n}'
 
 /** 超时秒数的允许区间。 */
 export const MIN_TIMEOUT_SEC = 5
@@ -93,7 +110,7 @@ export const DEFAULT_SETTINGS: Settings = {
   // 默认另存到本机「图片」目录。旧版本硬编码成作者本机的一个绝对路径，既泄漏本机结构，
   // 在其他用户的机器上也是个不存在的目录（自动另存必然失败）。
   autoSaveDir: path.join(homedir(), 'Pictures', 'dsh-imagegen'),
-  extraJson: '{\n  "background": "opaque",\n  "output_compression": 90,\n  "provider": { "sort": "price" }\n}',
+  extraJson: DEFAULT_EXTRA_JSON,
   timeoutSec: 180,
   outputFormat: 'png',
   // 空串 = 用默认技能目录，行为与升级前完全一致。
@@ -164,7 +181,7 @@ export function coerceSettings(raw: unknown): Settings {
     baseUrl: isFilledString(source.baseUrl) ? source.baseUrl.trim() : DEFAULT_SETTINGS.baseUrl,
     model: isFilledString(source.model) ? source.model.trim() : DEFAULT_SETTINGS.model,
     autoSaveDir: isFilledString(source.autoSaveDir) ? source.autoSaveDir.trim() : DEFAULT_SETTINGS.autoSaveDir,
-    extraJson: typeof source.extraJson === 'string' ? source.extraJson : DEFAULT_SETTINGS.extraJson,
+    extraJson: coerceExtraJson(source.extraJson),
     timeoutSec: timeout,
     outputFormat: isOutputFormat(source.outputFormat) ? source.outputFormat : DEFAULT_SETTINGS.outputFormat,
     reverseSkillDir: typeof source.reverseSkillDir === 'string'
@@ -172,6 +189,20 @@ export function coerceSettings(raw: unknown): Settings {
       : DEFAULT_SETTINGS.reverseSkillDir,
     reverseSkillDropSections: coerceDropSections(source.reverseSkillDropSections),
   }
+}
+
+/**
+ * 额外参数迁移（配置版本 2）。
+ *
+ * 为什么只认「逐字一致」：用户可能自己加过字段，也允许把内容改成别的排版；
+ * 只要不是旧出厂默认那一份，就说明是他的显式配置，不能替他删。
+ * 非字符串（磁盘被手改坏）退回新默认；空串是合法值（= 不发任何额外参数），保留。
+ * @param raw - 磁盘/PUT 来源的 extraJson 原值。
+ * @returns 迁移后的额外参数原文。
+ */
+function coerceExtraJson(raw: unknown): string {
+  if (typeof raw !== 'string') return DEFAULT_EXTRA_JSON
+  return raw === LEGACY_DEFAULT_EXTRA_JSON ? DEFAULT_EXTRA_JSON : raw
 }
 
 /**
@@ -438,6 +469,9 @@ export async function writeConfig(settings: Settings, apiKey: string): Promise<v
  */
 export function maskKey(apiKey: string): string {
   if (apiKey === '') return ''
+  // 短 Key 以前会把整串当前缀回显（"sk-123" → "sk-123••••••••"），掩码等于没遮。
+  // 长度不足以拆出「头 + 尾」时只给固定掩码，不泄漏任何字符。
+  if (apiKey.length <= 6) return '••••'
   const head = apiKey.slice(0, 6)
   const tail = apiKey.length > 12 ? apiKey.slice(-4) : ''
   return `${head}••••••••${tail}`

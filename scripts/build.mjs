@@ -164,6 +164,9 @@ const HOST_TRANSPILE = {
     esModuleInterop: true,
     allowImportingTsExtensions: true,
     skipLibCheck: true,
+    // 产物不带注释：客户端 600 KB 的 bundle 里约 1/5 是 JSDoc，解析与加载都在首帧路径上。
+    // 类型信息由 .ts 源保留，产物只服务运行。
+    removeComments: true,
   },
   fileName: 'module.ts',
 }
@@ -180,6 +183,7 @@ const CLIENT_TRANSPILE = {
     esModuleInterop: true,
     allowImportingTsExtensions: true,
     skipLibCheck: true,
+    removeComments: true,
   },
   fileName: 'module.tsx',
 }

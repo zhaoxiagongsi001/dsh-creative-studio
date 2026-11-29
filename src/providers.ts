@@ -15,10 +15,11 @@
  * | `custom` | `POST {base}/images`（原样透传） | `Authorization: Bearer` | `data[].b64_json`（兼容 `images[].b64`） |
  *
  * **能力表只有 OpenRouter 有**（它的 `supported_parameters` 是权威的）。其他协议下
- * `params` 传 undefined，`buildImageRequest` 就退化成「只发核心字段 + 额外参数」——
- * 这是刻意的：没有能力表就不要假装知道模型支持什么。
+ * `params` 传 undefined，`buildImageRequest` 就退化成「只发核心白名单 + 额外参数」——
+ * 这是刻意的：没有能力表就不要假装知道模型支持什么（2026-11-29 起是白名单，
+ * 不再「全放行」）。
  */
-import { buildImageRequest, joinUrl, normalizeQuality, type GenerateInput, type ParsedGeneration, type SupportedParameters } from './openrouter.ts'
+import { applyExtraParams, buildImageRequest, joinUrl, normalizeQuality, type GenerateInput, type ParsedGeneration, type SupportedParameters } from './openrouter.ts'
 
 /** 生图协议。 */
 export type Protocol = 'openrouter' | 'openai' | 'gemini' | 'custom'
@@ -52,10 +53,18 @@ export interface GenerationPlan {
   /**
    * 被配置里那段「额外参数」JSON **覆盖掉**的字段名。
    *
-   * 与 `dropped` 相反：这些字段发出去了，但值不是面板上显示的那个。
+   * 语义（2026-11-29 收窄）：只指**非面板来源**的 body 键被改写 —— 面板本次
+   * 提交的字段不会被覆盖，而是记进 {@link ignored}。
    * 不单独回报的话，「我明明选了 80、实际发了 90」就永远查不出来。
    */
   overridden: string[]
+  /**
+   * 配置里写了、但**因为面板优先**没生效的键。
+   *
+   * 与 {@link overridden} 互补：前者是「配置覆盖了别处来的值」，这里是
+   * 「面板压住了配置」。两者都只用于日志/响应回报，请求体本身已确定。
+   */
+  ignored: string[]
 }
 
 /** Bearer 头。 */
@@ -63,18 +72,22 @@ function bearer(apiKey: string): Record<string, string> {
   return { 'content-type': 'application/json', accept: 'application/json', authorization: `Bearer ${apiKey}` }
 }
 
-/** 合并「额外参数」到请求体（不许覆盖 model/prompt）。 */
-function mergeExtra(body: Record<string, unknown>, extraJson: string): void {
-  if (extraJson.trim() === '') return
+/**
+ * 额外参数里的键名（不解析取值）。
+ *
+ * Gemini 一个都不合并，但要如实回报「哪些键被忽略了」—— 不能静默吞掉配置。
+ * @param extraJson - 配置原文。
+ * @returns 键名数组；非法 JSON / 非对象时为空。
+ */
+function extraParamKeys(extraJson: string): string[] {
+  if (extraJson.trim() === '') return []
   try {
     const parsed: unknown = JSON.parse(extraJson)
-    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return
-    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
-      if (key === 'model' || key === 'prompt') continue
-      body[key] = value
-    }
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return []
+    return Object.keys(parsed as Record<string, unknown>)
   } catch {
     // 配置写入时已校验过 JSON；这里静默跳过。
+    return []
   }
 }
 
@@ -146,7 +159,13 @@ function geminiPlan(input: GenerateInput, settings: ProviderSettings, apiKey: st
     contents: [{ role: 'user', parts }],
     generationConfig,
   }
-  mergeExtra(body, settings.extraJson)
+  /*
+   * Gemini 不合并额外参数（2026-11-29 修）：它的请求体顶层只认 `contents` /
+   * `generationConfig` 等固定键，把 `provider` / `background` 平铺进去每次都会 400。
+   * 所以全部键记 `ignored`，并在 `dropped` 里给一句明确原因。
+   */
+  const ignored = extraParamKeys(settings.extraJson)
+  if (ignored.length > 0) dropped.push('gemini 协议不支持额外参数')
 
   return {
     url: joinUrl(settings.baseUrl, `/models/${input.model}:generateContent`),
@@ -155,8 +174,9 @@ function geminiPlan(input: GenerateInput, settings: ProviderSettings, apiKey: st
     body,
     shape: 'gemini',
     dropped,
-    // gemini / openai 这两条路自己组装请求体，没有「面板字段」可被覆盖。
+    // gemini 这条路自己组装请求体，没有「非面板来源的键」可被覆盖。
     overridden: [],
+    ignored,
   }
 }
 
@@ -183,7 +203,13 @@ function openaiPlan(input: GenerateInput, settings: ProviderSettings, apiKey: st
   }
   if (input.resolution !== '') dropped.push('resolution（OpenAI 用 size，不用分辨率档位）')
 
-  mergeExtra(body, settings.extraJson)
+  /*
+   * 面板本次派生的键（A 方案）：OpenAI 这条路的请求体全部由面板参数派生 ——
+   * `model` / `prompt` / `response_format` 是身份，`n` / `size` / `quality` 是面板取值。
+   * 它们不接受额外参数覆盖，冲突记 `ignored`。
+   */
+  const protectedKeys = new Set(['model', 'prompt', 'response_format', 'n', 'size', 'quality'])
+  const { overridden, ignored } = applyExtraParams(body, settings.extraJson, protectedKeys)
 
   return {
     url: joinUrl(settings.baseUrl, '/images/generations'),
@@ -192,7 +218,8 @@ function openaiPlan(input: GenerateInput, settings: ProviderSettings, apiKey: st
     body,
     shape: 'openai',
     dropped,
-    overridden: [],
+    overridden,
+    ignored,
   }
 }
 
@@ -229,6 +256,7 @@ export function planGeneration(
     shape: 'openai',
     dropped: built.dropped,
     overridden: built.overridden,
+    ignored: built.ignored,
   }
 }
 

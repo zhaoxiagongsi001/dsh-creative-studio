@@ -33,7 +33,7 @@
  *    「还没配置」（那是误导），也不静默降级成假数据，而是明说哪里断了。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { createHttpBackend, hasFullDetail } from './api.ts'
+import { createHttpBackend, hasFullDetail, touchedFieldsOf, type DraftTouched } from './api.ts'
 import { cancelGenerate, clearGeneratedStage, dismissGenerateError, runnerState, startGenerate, subscribeRunner } from './generate-runner.ts'
 import { ArtDefs } from './art.tsx'
 import { Composer, GLOBAL_MAX_REFERENCES, isHiddenParam, MAX_REFERENCES_TOTAL_CHARS, prepareReference, referenceLimit, referencesRequired, type ParamState, type Reference } from './Composer.tsx'
@@ -249,6 +249,114 @@ const HISTORY_CORE_SLOTS: ReadonlyArray<{ name: string; slot: keyof ParamState; 
 ]
 
 /**
+ * 核心四项的「请求体字段名 → 面板参数槽」反查表。
+ *
+ * 用途是把「用户动了哪个下拉」翻译成 `touchedFields` 里的键（P2-4）：核心四项走
+ * `ParamState`、其余走 `extra`，两种来源必须落到**同一份**字段名口径上，否则
+ * 「手改过 比例」这条信息在收敛时找不到对应字段。
+ */
+const CORE_SLOT_BY_NAME: ReadonlyMap<string, keyof ParamState> = new Map(
+  HISTORY_CORE_SLOTS.map((item) => [item.name, item.slot]),
+)
+
+/**
+ * {@link CORE_SLOT_BY_NAME} 的反向表（参数槽 → 请求体字段名）。
+ *
+ * `Composer` 的 `onParamChange` 回的是参数槽名（`aspectRatio`），而 `touchedFields`
+ * 统一用请求体字段名（`aspect_ratio`）—— 两种来源必须落到同一份口径上，
+ * 否则「手改过比例」这条信息在 `snapExtra()` 与配置比对里都查不到。
+ */
+const CORE_SLOT_NAME_BY_SLOT: ReadonlyMap<keyof ParamState, string> = new Map(
+  HISTORY_CORE_SLOTS.map((item) => [item.slot, item.name]),
+)
+
+/**
+ * 把一个字段值归一成可直接比较的字符串（配置 JSON 的值 ↔ 面板的值）。
+ *
+ * 两边形状天生不同：配置里是 JSON（`90` / `true` / `"opaque"`），面板上一律是字符串
+ * （`'90'` / `'true'` / `'opaque'`）。不归一就永远「不等」，警告会变成常驻噪音。
+ * 顺带忽略大小写与首尾空白 —— 配置里写 `Opaque`、面板列出 `opaque`，对上游是同一个值。
+ * @param value - 任意一侧的取值。
+ * @returns 归一化字符串；`null` / `undefined` → `''`；
+ *   **对象 / 数组 → `undefined`**（面板上不可能有等价的取值，不参与比较，
+ *   否则 `{"provider":{...}}` 这种请求级配置会对每个模型都冒一条假警告）。
+ */
+function normalizeFieldValue(value: unknown): string | undefined {
+  if (value === undefined || value === null) return ''
+  if (typeof value === 'string') return value.trim().toLowerCase()
+  if (typeof value === 'number') return Number.isFinite(value) ? String(value) : ''
+  if (typeof value === 'boolean') return String(value)
+  return undefined
+}
+
+/**
+ * 面板上某个字段**现在**是什么值（「配置值 vs 面板值」比较的右侧）。
+ *
+ * 核心四项走 `ParamState`，其余走 `extra` —— 与 `Composer` 的取值来源一一对应，
+ * 这样比较的才是「用户眼前看到的那个值」，而不是某个中间态。
+ * @param name - 请求体字段名。
+ * @param params - 核心四项。
+ * @param extra - 模型驱动表单的其余字段。
+ * @returns 面板值；没有这一格时 `''`。
+ */
+function panelFieldValue(name: string, params: ParamState, extra: Record<string, string>): string {
+  const slot = CORE_SLOT_BY_NAME.get(name)
+  if (slot !== undefined) return params[slot]
+  return extra[name] ?? ''
+}
+
+/**
+ * 配置里那段「额外参数」JSON 中，哪些**面板上看得见**的字段与面板当前值不同（**纯函数**）。
+ *
+ * A 方案落地后**面板本次提交的字段优先**，配置里同名字段不再生效（宿主会把它记进
+ * 响应里的 `ignored`）。用户看不出这件事 —— 他以为在连接配置里写的 `background`
+ * 还有用，所以要在生成之前把「配置不生效」摆到台面上。
+ *
+ * 判据是**值不同才提示**（2026-11-29 改，旧判据只看「配置里有没有这个键」）：
+ * 出厂默认配置只含 `provider`，不再有任何面板可见字段，所以默认状态下永远不打扰；
+ * 用户真的把 `background` 写成与面板不同的值时才会出现一条。
+ *
+ * 三条不算冲突的情形：
+ *  - 配置里没有这个键 / 值是空串（`''` 不是「用户写了别的值」）；
+ *  - 值是对象或数组（`provider` 这类请求级配置，面板上不可能有等价取值）；
+ *  - 归一化后与面板值逐字相等（`90` ↔ `'90'`、`true` ↔ `'true'`、大小写差异）。
+ * @param extraJson - 配置弹层里那段 JSON 原文。
+ * @param fields - 面板上真正渲染的字段（`visibleParameters`，已剔掉下线字段）。
+ * @param params - 核心四项的当前取值。
+ * @param extra - 其余字段的当前取值。
+ * @returns 冲突字段的中文标签（`背景` / `质量` …）；没有冲突时 `[]`。
+ */
+export function planConfigConflicts(
+  extraJson: string,
+  fields: ParameterField[],
+  params: ParamState,
+  extra: Record<string, string>,
+): string[] {
+  const raw = extraJson.trim()
+  if (raw === '' || fields.length === 0) return []
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw) as unknown
+  } catch {
+    return []
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return []
+  const configured = parsed as Record<string, unknown>
+  const out: string[] = []
+  for (const field of fields) {
+    // 只提醒**面板上看得见**的字段：已下线的（压缩 / 流式）就算配置里写了，
+    // 用户也没有对应的输入口可改，提醒只会变成噪音。
+    if (!Object.prototype.hasOwnProperty.call(configured, field.name)) continue
+    const wanted = normalizeFieldValue(configured[field.name])
+    // 空值 / 对象与数组不参与比较（见 normalizeFieldValue 的注释）。
+    if (wanted === undefined || wanted === '') continue
+    if (wanted === normalizeFieldValue(panelFieldValue(field.name, params, extra))) continue
+    out.push(field.label)
+  }
+  return out
+}
+
+/**
  * 当前模型的参数表接受这个取值吗。
  *
  * 用在「点历史图回填参数」上：那张图可能是**另一个模型**生的，它的参数值放到当前
@@ -288,19 +396,37 @@ function fieldAccepts(field: ParameterField | undefined, value: string): boolean
  * @param preferred - 配置里给的默认值（目前只有 `output_format`）。
  *   **只在字段还没被用户动过时生效**，且仍要落在该模型的枚举内 ——
  *   否则配置弹层里选的那个格式会因为「字段有自己的默认值」而被无声忽略。
+ * @param touched - 用户手改过哪些字段（键 = 请求体字段名，见 {@link DraftTouched}）。
+ *   这里就是 P2-4 的判据：**改过 → 面板值优先；没改过 → 配置值优先**
+ *   （配置没给值时才退回面板当前值 / 字段默认值）。切模型时不看它 ——
+ *   收敛永远按新模型的枚举走，否则会留下一个该模型不认的残留值。
  * @returns 收敛后的 extra；无变化时返回原对象（避免无谓重渲染）。
  */
-function snapExtra(
+export function snapExtra(
   current: Record<string, string>,
   fields: ParameterField[],
   preferred: Record<string, string> = {},
+  touched: DraftTouched = {},
 ): Record<string, string> {
   // 没有能力表（OpenAI / Gemini / 自定义协议）：这套收敛无从谈起，别动用户的值。
   if (fields.length === 0) return current
   const next: Record<string, string> = {}
   for (const field of fields) {
     if (CORE_FIELD_NAMES.has(field.name)) continue
-    const value = current[field.name] ?? preferred[field.name] ?? field.default
+    /*
+     * 取值优先级（P2-4）：
+     *   1. 用户手改过这个字段 → 面板值说了算（配置里的默认值不再参与）；
+     *   2. 没改过且配置给了**非空**值 → 配置值（这是「输出格式跟随」的那条）；
+     *   3. 否则退回面板当前值，最后才落到字段自己的默认值。
+     *
+     * 第 2 步必须判「非空」：配置里没选输出格式时 `preferred` 是空串，空串不是
+     * 「把格式清掉」的指令（`output_format` 不可留空），拿它顶掉面板值会让下拉框变空。
+     */
+    const configured = preferred[field.name] ?? ''
+    const preferredValue = touched[field.name] === true
+      ? current[field.name]
+      : configured !== '' ? configured : current[field.name]
+    const value = preferredValue ?? field.default
     if (value === '') {
       // 留空 = 不发这个字段，这是合法状态（`seed` / `size` / `output_compression`）。
       // 不可留空的字段（格式 / 背景）由它自己的默认值补上。
@@ -384,6 +510,14 @@ interface PanelStore {
   lastImageId: string
   config: PanelConfig | undefined
   models: ModelOption[]
+  /**
+   * 用户手改过哪些字段（键 = 请求体字段名；P2-4）。
+   *
+   * 与 `extra` 一起放模块作用域：切模式会让面板卸载重挂，而「这个字段是我自己选的、
+   * 别再让配置值盖回来」这件事必须在重新挂载后仍然成立 —— 否则用户改过的输出格式
+   * 会在切走再回来时被配置值悄悄顶掉，看起来像设置不生效。
+   */
+  touchedFields: DraftTouched
 }
 
 const panelStore: PanelStore = {
@@ -410,6 +544,71 @@ const panelStore: PanelStore = {
   // （见下面的挂载 effect；别把这里改成「有值就不覆盖」，那会让存好的配置永远读不进来）。
   config: { ...DEFAULT_CONFIG },
   models: [],
+  touchedFields: {},
+}
+
+/**
+ * 「清空历史」发生在什么时候（毫秒时间戳；`0` = 没清过）。
+ *
+ * 为什么需要它（P3-6）：「清空」是**只影响界面**的操作（不删磁盘），所以历史列表
+ * 迟早会从宿主再读回来 —— 读回来那一刻，用户刚清掉的那批图会整批复活，看起来像
+ * 「清空根本没生效」。留一个时间戳当阈值：`createdAt <= clearedAt` 的条目永不进内存
+ * 列表；清空之后生成的新图（`createdAt > clearedAt`）照常出现。
+ *
+ * 放模块作用域：清空后切走再回来，面板是重新挂载的，组件内 state 撑不住这条信息。
+ */
+let clearedAt = 0
+
+/**
+ * 按一个时间阈值过滤掉「清空前就已经存在」的历史条目（纯函数）。
+ * @param list - 历史列表（宿主读回来的 / 模块作用域里那份）。
+ * @param since - 清空发生的毫秒时间戳；`0` = 没清过（原样返回）。
+ * @returns 过滤后的列表；没有变化时**返回原数组**（避免无谓重渲染）。
+ */
+export function filterClearedBefore(list: GeneratedImage[], since: number): GeneratedImage[] {
+  if (since === 0) return list
+  const kept = list.filter((item) => item.createdAt > since)
+  return kept.length === list.length ? list : kept
+}
+
+/**
+ * 按 {@link clearedAt} 过滤掉「清空前就已经存在」的历史条目。
+ * @param list - 从宿主读回来的历史（或模块作用域里那份）。
+ * @returns 界面上该看见的列表；没有变化时**返回原数组**（避免无谓重渲染）。
+ */
+function afterClear(list: GeneratedImage[]): GeneratedImage[] {
+  return filterClearedBefore(list, clearedAt)
+}
+
+/**
+ * 「点开过的那张图的完整字段」最多缓存几条（LRU，见 `rememberDetail`）。
+ * 20 的依据：「来回翻看」一轮不会超过两屏缩略图（每屏 76×76 约 9–10 张）。
+ */
+const DETAIL_CACHE_LIMIT = 20
+
+/**
+ * 手填了模型 id、但列表里没有它时用的最小模型对象（P2-5）。
+ *
+ * 旧写法是 `find(...) ?? models[0]`：只要配置里的模型不在候选里（手填的 id、
+ * 自定义协议、目录还没拉回来），面板就**假装选中的是列表第一个** —— 页头与参数表
+ * 全按 A 渲染，而 `generate()` 发的是 `config.model`（B），属于「界面显示 A、请求发 B」。
+ *
+ * 现在退回一个只含 id 的最小对象，参数表 / 参考图上限 / 候选值一律走「没有能力表」
+ * 的保守路径（`Composer` 展示固定四项，`referenceLimit()` 用全局默认上限）。
+ * @param id - 手填的模型 id。
+ * @returns 只带 id 的最小模型。
+ */
+export function bareModel(id: string): ModelOption {
+  return {
+    id,
+    caps: [],
+    price: '',
+    supportsReferences: false,
+    references: { min: 0, max: 0 },
+    options: { aspectRatio: [], resolution: [], count: [], quality: [], outputFormat: [] },
+    parameters: [],
+    supportsStreaming: false,
+  }
 }
 
 /** 运行态 → 已跑秒数（非 running 一律 0）。切回来时秒表接着数，不从 0 重来。 */
@@ -463,15 +662,24 @@ export function ImageGenPanel(): React.JSX.Element {
   /** 点开历史图后取回的完整字段（提示词 / 参数 / 落盘路径），按 id 覆盖精简列表项。 */
   const [detailOverrides, setDetailOverrides] = useState<Record<string, GeneratedImage>>({})
   /**
-   * 覆盖表上限：只留最近 64 张。
+   * 覆盖表上限：只留**最近装载过**的 20 张（LRU）。
    *
-   * 一次会话里可能点很多张历史图，不设上限就一直涨（每张几 KB，清空历史后也不回收）。
-   * 64 张足够覆盖「来回翻看」的实际情况（OCR 评审 M4）。
+   * 原来上限是 64 且按「最早插入」删（OCR 评审 M4 的遗留），两个问题一起修：
+   *  1. 20 张就够「来回翻看」的实际用法 —— 每张带提示词与参数，几 KB 起，几百张时
+   *     这份内存是纯浪费（老板 2026-11-29 性能项）；
+   *  2. 「最早插入」不是「最久没用」：反复看同一张老图，它仍会被当成最旧的丢掉，
+   *     下次点开又要多跑一次 `/image-detail`。这里每次装载都**先删后插**，让键序
+   *     等于「最近一次装载」的顺序，超出就丢队首（= 最久没装载的那张）。
+   *
+   * 读取（渲染舞台）不写 state：在渲染期 setState 会触发额外一轮渲染，而
+   * 「最近装载」已经足够近似「最近使用」（看某张图必然先装载过它）。
    */
   const rememberDetail = useCallback((current: Record<string, GeneratedImage>, detail: GeneratedImage): Record<string, GeneratedImage> => {
-    const next: Record<string, GeneratedImage> = { ...current, [detail.id]: detail }
+    const next: Record<string, GeneratedImage> = { ...current }
+    delete next[detail.id]
+    next[detail.id] = detail
     const ids = Object.keys(next)
-    if (ids.length > 64) delete next[ids[0]]
+    for (let index = 0; index < ids.length - DETAIL_CACHE_LIMIT; index += 1) delete next[ids[index]!]
     return next
   }, [])
   /**
@@ -555,6 +763,32 @@ export function ImageGenPanel(): React.JSX.Element {
   }, [])
 
   /**
+   * 用户手改过哪些字段（P2-4）。
+   *
+   * 用 ref 而不是 state：它**不渲染**任何东西，只改下一次 `snapExtra()` 的取值策略。
+   * 放进 state 会让「改个下拉」多出一轮渲染，而且收敛 effect 的依赖里还得带上它
+   * （它本身就是那个 effect 的输入之一，容易绕成死循环）。
+   *
+   * 初值取模块作用域那份：切走再回来时「我改过输出格式」必须还在。
+   */
+  const touchedFields = useRef<DraftTouched>({ ...panelStore.touchedFields })
+
+  /**
+   * 记下「这个字段是用户自己选的」。
+   *
+   * 只记不下结论：真正的判据在 `snapExtra()` 里 —— 改过 → 面板值优先；没改过 →
+   * 配置值优先。核心四项（比例/分辨率/张数/质量）与 `extra` 里的字段用**同一份**
+   * 字段名口径（请求体字段名），否则「改过比例」这条信息在收敛时对不上号。
+   * @param name - 请求体字段名，如 `output_format`。
+   */
+  const markFieldTouched = useCallback((name: string): void => {
+    if (name === '') return
+    if (touchedFields.current[name] === true) return
+    touchedFields.current = { ...touchedFields.current, [name]: true }
+    panelStore.touchedFields = touchedFields.current
+  }, [])
+
+  /**
    * 「参数表变了就收敛一次」的额外触发计数。
    *
    * 草稿是异步回来的，可能在模型参数表**已经到位之后**才铺进面板 —— 那时
@@ -578,7 +812,9 @@ export function ImageGenPanel(): React.JSX.Element {
   const refreshHistory = useCallback(async (): Promise<void> => {
     try {
       const list = await backend.listHistory()
-      setHistory(list)
+      // P3-6：清空过的历史不许因为「又读了一次宿主」而复活（见 afterClear 的注释）。
+      // 清空之后生成的新图 createdAt 更大，照常进列表。
+      setHistory(afterClear(list))
     } catch {
       // 读不到就保持现状：下一次生成或下次进面板会再试。
     }
@@ -631,10 +867,23 @@ export function ImageGenPanel(): React.JSX.Element {
     setParams(draft.params)
     setExtra(draft.extra)
     setPrompt(promptForEntry(draft))
+    /*
+     * P2-4：草稿里那批「手改过的字段」一并接回来。
+     *
+     * **取并集而不是覆盖**：旧草稿没有这个键 → `touchedFieldsOf()` 给 `{}`（= 一个都
+     * 没改过）；而宿主的 `coercePanelDraft()` 目前是按字段白名单重建草稿的，这个键
+     * 还不会落盘。若直接覆盖，就会出现「刚改完输出格式 → 切走 → 回来」时内存里那条
+     * 「我改过」被一次空草稿抹掉，配置值又把用户的选择顶回去（正是 P2-4 要修的现象）。
+     * 并集是单调的：字段一旦被标记，本次会话内就不会被取消标记 —— 与本模块「用户
+     * 手改过就是改过」的语义一致。
+     */
+    touchedFields.current = { ...touchedFieldsOf(draft), ...touchedFields.current }
+    panelStore.touchedFields = touchedFields.current
     // 参考图角色标签：草稿里有就用它（反推交接过来的），没有就清掉 —— 老草稿不该继续
     // 沿用上一次的标签，否则「提示词要 2 张、标签还是上一轮的 3 张」比没标签更误导。
     setReferenceSlots(draft.referenceSlots ?? [])
     // 草稿里的取值可能来自另一个模型 —— 让收敛 effect 补跑一次（见 snapEpoch）。
+    // 它也是「刚接回来的 touchedFields」生效的触发点。
     setSnapEpoch((epoch) => epoch + 1)
   }, [])
 
@@ -714,7 +963,9 @@ export function ImageGenPanel(): React.JSX.Element {
       // 索引是宿主的磁盘文件，别的实例/上一轮都可能改过它（原来那句「模块缓存非空
       // 就不读宿主」会让「回来时看到的是旧列表」变成一个查不出的怪事）。
       // 读失败时保持现状：模块作用域那份还在，不会把已经画出来的缩略图抹掉。
-      if (historyOutcome.status === 'fulfilled') setHistory(historyOutcome.value)
+      // P3-6：清空过的话，这里读回来的旧条目要先按时间戳滤掉，否则「清空」会在
+      // 切走再回来时被这一跳整批推翻。
+      if (historyOutcome.status === 'fulfilled') setHistory(afterClear(historyOutcome.value))
 
       // 草稿：读成功才动面板状态；读失败保持现状（见 applyDraft 的注释）。
       if (draftOutcome.status === 'fulfilled') {
@@ -737,7 +988,15 @@ export function ImageGenPanel(): React.JSX.Element {
       prompt, params, extra, lastGeneratedPrompt, lastImageId, updatedAt: 0,
       // 暂缓消费的导入参考图要原样带着（理由见 deferredImport 的注释）。
       ...deferredImport.current.length === 0 ? {} : { pendingReferences: deferredImport.current },
-    }
+      // P2-4：「手改过哪些字段」随草稿一起落盘。类型上走断言是因为 `touchedFields`
+      // 还没进 `types.ts` 的 `PanelDraft`（本轮别的写入方在改那边），而宿主的
+      // `coercePanelDraft()` 是按字段白名单重建的 —— 它不会把这个键当成错误拒收，
+      // 只是**当前也不落盘**：所以跨 DSH 重启这条信息会退化成「都没改过」
+      // （= 配置值生效），同一次会话内的切走再回来则靠 `panelStore` 保住。
+      ...Object.keys(touchedFields.current).length === 0
+        ? {}
+        : { touchedFields: touchedFields.current },
+    } as PanelDraft
     const timer = window.setTimeout(() => {
       const draft = pendingDraft.current
       pendingDraft.current = undefined
@@ -807,10 +1066,19 @@ export function ImageGenPanel(): React.JSX.Element {
     return () => { window.clearTimeout(timer) }
   }, [toast])
 
-  const model = useMemo(
-    () => models.find((item) => item.id === config?.model) ?? models[0],
-    [models, config?.model],
-  )
+  /**
+   * 当前选中的模型：列表里那份 → 手填 id 的最小对象 → 列表第一个（还没选过模型时）。
+   *
+   * 三档顺序是刻意的：**用户填的 id 永远压过「列表第一个」**，只有配置里根本没有
+   * 模型（首次使用 / 还没拉目录）才拿列表第一个当展示对象。
+   */
+  const model = useMemo(() => {
+    const id = config?.model ?? ''
+    const found = models.find((item) => item.id === id)
+    if (found !== undefined) return found
+    if (id !== '') return bareModel(id)
+    return models[0]
+  }, [models, config?.model])
 
   /**
    * 所选模型的权威能力（`/capabilities`）；拉不到时 undefined，界面退回保守行为。
@@ -862,7 +1130,13 @@ export function ImageGenPanel(): React.JSX.Element {
     // 配置弹层里那个「输出格式」是**默认值**，不是空话：字段还没被用户动过时，
     // 它优先于字段自己的默认值（仍要落在该模型枚举内 —— 收敛逻辑会兜住）。
     // 这里用 visibleParameters：已下线的字段连键都不该留在 extra 里。
-    setExtra((state) => snapExtra(state, visibleParameters, { output_format: config?.outputFormat ?? '' }))
+    // `touchedFields` 是 ref：手改过的字段在这一轮就不会被配置值盖回去（P2-4）。
+    setExtra((state) => snapExtra(
+      state,
+      visibleParameters,
+      { output_format: config?.outputFormat ?? '' },
+      touchedFields.current,
+    ))
   }, [parameters, visibleParameters, model, config?.outputFormat, snapEpoch])
 
   /** 该模型允许的参考图上限（已按网关全局 `maxItems: 16` 收敛）。 */
@@ -873,28 +1147,15 @@ export function ImageGenPanel(): React.JSX.Element {
   const referenceDeclaredMax = modelCaps?.referencesDeclaredMax ?? 0
 
   /**
-   * 配置里那段「额外参数」JSON 覆盖了哪些**面板上看得见**的字段（中文标签）。
+   * 配置里那段「额外参数」JSON 里，哪些**面板上看得见**的字段与面板当前值不同（中文标签）。
    *
-   * 为什么要算这个：宿主侧那段 JSON 是**最后无条件合并**的（用户显式写的东西优先），
-   * 而本机默认配置里就写着 `output_compression: 90` 与 `background: "opaque"` ——
-   * 这两个字段原来没有界面，现在有了。不算的话用户会在面板上选 80、实际发 90，
-   * 属于典型的「以为设上了」。这里在**生成之前**就把它摆到台面上。
+   * 判据与边界全在 {@link planConfigConflicts} 里（纯函数）；这里只负责把它接到当下的
+   * 配置与面板值上。渲染在左栏底部（带「去改连接配置」按钮，见下面 return 里那一段）。
    */
-  const overriddenFields = useMemo(() => {
-    const raw = config?.extraJson?.trim() ?? ''
-    if (raw === '' || parameters.length === 0) return []
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(raw) as unknown
-    } catch {
-      return []
-    }
-    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return []
-    const keys = new Set(Object.keys(parsed as Record<string, unknown>))
-    // 只提醒**面板上看得见**的字段：已下线的（压缩 / 流式）就算被额外参数覆盖，
-    // 用户也没有对应的输入口可改，提醒只会变成噪音。
-    return visibleParameters.filter((field) => keys.has(field.name)).map((field) => field.label)
-  }, [config?.extraJson, parameters, visibleParameters])
+  const overriddenFields = useMemo(
+    () => planConfigConflicts(config?.extraJson ?? '', visibleParameters, params, extra),
+    [config?.extraJson, visibleParameters, params, extra],
+  )
 
   const preview = useMemo(() => {
     const item = history.find((entry) => entry.id === previewId)
@@ -956,6 +1217,26 @@ export function ImageGenPanel(): React.JSX.Element {
     if (wanted === undefined) return
     setPreviewId(wanted)
   }, [history, lastImageId, previewId])
+
+  /**
+   * 舞台上的那张已经从历史里消失了 → 把选择让回给恢复逻辑（P3-8）。
+   *
+   * 复现路径：点开一张老图（`previewId` = 它）→ 那张图在宿主侧被删 / 索引轮转 /
+   * 点了「清空」→ 历史列表里已经没有它，而 `previewId` 还指着它。上一个 effect 只会
+   * 在 `previewId === undefined` 时才接管，于是舞台**一直空着**（`preview` 算出来是
+   * undefined），看起来像「图丢了」，其实只是引用悬空。
+   *
+   * 这里把它置空，紧接着上面那个 effect 就会按 `lastImageId` 重新选一张。
+   * 只在**确实不在列表里**时才动手：历史刷新回来的那一刻列表可能短暂为空，
+   * 那种情况由 `history.length === 0` 这半个条件兜住 —— 列表为空时不动，
+   * 避免「刚清空又自己长回来」。
+   */
+  useEffect(() => {
+    if (previewId === undefined) return
+    if (history.length === 0) return
+    if (history.some((item) => item.id === previewId)) return
+    setPreviewId(undefined)
+  }, [history, previewId])
 
   const notConfigured = config === undefined || !config.hasKey
 
@@ -1505,16 +1786,20 @@ export function ImageGenPanel(): React.JSX.Element {
             params={params}
             onParamChange={(key, value) => {
               markTouched()
+              // P2-4：记下「这一项是用户自己选的」。核心四项也要记 —— 它们不在
+              // `snapExtra()` 的管辖里，但同一份 `touchedFields` 是「面板优先」的唯一
+              // 事实源，漏记会让「手改过」这条信息只对 extra 生效、核心四项永远算没改过。
+              markFieldTouched(CORE_SLOT_NAME_BY_SLOT.get(key) ?? '')
               setParams((current) => ({ ...current, [key]: value }))
             }}
             parameters={parameters}
             extra={extra}
             onExtraChange={(name, value) => {
               markTouched()
+              markFieldTouched(name)
               setExtra((current) => ({ ...current, [name]: value }))
             }}
             {...referenceDeclaredMax <= refLimit ? {} : { referenceDeclaredMax }}
-            {...overriddenFields.length === 0 ? {} : { overriddenFields }}
             onNotice={(text, kind) => { notify(text, kind ?? 'ok') }}
             model={model}
             running={run.kind === 'running'}
@@ -1525,7 +1810,38 @@ export function ImageGenPanel(): React.JSX.Element {
             onOpenConfig={openConfig}
             lastSeconds={history[0]?.seconds}
             outputFormat={config?.outputFormat}
-        />
+          />
+
+          {/*
+            A 方案的「配置不生效」提示（2026-11-29）。
+
+            为什么渲染在这里、而不是继续用 `Composer` 的 `overriddenFields` 那一块：
+            本轮的写入范围不含 `Composer.tsx`，而这一条要改的是**文案与可点击性**
+            （旧文案「它会**覆盖**面板上选的值」在 A 方案下已经不成立 —— 现在是面板优先、
+            配置被忽略）。所以这条提示在自己这一侧渲染，`Composer` 那个可选 prop 不再传，
+            它在 `overriddenFields` 为空时本来就不渲染，不会出现两条。
+
+            口径：**值不同才出现**（判据见 `planConfigConflicts`）；文案只说事实
+            （配置里这几个键当前不生效、面板优先），并给一个直达「连接配置」的按钮 ——
+            UI 复审专门点过「警告不可点击、只能自己去找配置在哪」。
+          */}
+          {overriddenFields.length > 0 && (
+            <div className={css.paramsNoteWarn} style={{ padding: '0 20px 10px', marginTop: 0 }}>
+              <WarnIcon size={12} />
+              <span style={{ minWidth: 0 }}>
+                配置里的{overriddenFields.map((label) => `「${label}」`).join('、')}
+                当前不生效（面板优先）：面板上选的值会原样发出。
+                <button
+                  className={`${css.btn} ${css.btnSm}`}
+                  type="button"
+                  style={{ marginLeft: 6 }}
+                  onClick={openConfig}
+                >
+                  去改连接配置
+                </button>
+              </span>
+            </div>
+          )}
         </div>
 
         <ResultStage
@@ -1550,6 +1866,18 @@ export function ImageGenPanel(): React.JSX.Element {
             // 舞台的恢复候选要一起清掉：只清预览的话，下次进面板它又会自己长回来
             // （`lastImageId` 还指着那张图）—— 那就不叫「清空」了。
             setLastImageId('')
+            /**
+             * P3-6：记下「清空发生在这一刻」。
+             *
+             * 清空只影响界面、不删磁盘（老板定的口径），所以下一次从宿主读历史时那些
+             * 条目一定会回来。`afterClear()` 按这个时间戳把它们滤掉：切走再回来、
+             * 出图后重读历史，都不会让清掉的图复活；清空之后生成的新图照常进列表。
+             */
+            clearedAt = Date.now()
+            // 详情缓存与「已取过详情」的登记表跟着一起收：它们按 id 索引，
+            // 清空之后那些 id 永远不会再出现，留着只是白占内存（也是 LRU 的兜底）。
+            setDetailOverrides({})
+            detailRequests.current.clear()
             /**
              * 立刻落一次盘，不等 400 ms 防抖。
              *

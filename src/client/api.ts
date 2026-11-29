@@ -363,6 +363,77 @@ export function toModelOptions(raw: unknown): ModelOption[] {
   return out
 }
 
+/* ------------------------------------------------------- 生成旁路信息（P2-3） */
+
+/**
+ * 一次生成里宿主如实交代、但**不属于任何一张图**的三份清单。
+ *
+ * 2026-11-29 起宿主在 `/generate` 的响应体里回它们（与 `src/index.ts` 的 `writeJson`
+ * 同一份形状）：
+ *  - `dropped`：模型不声明 / 取值不合法，**没发出去**的字段；
+ *  - `overridden`：发出去了、但值不是面板上那个（被「额外参数」里的非面板字段改掉）；
+ *  - `ignored`：A 方案落地后**面板本次提交的字段优先**，配置里同名字段被忽略的键。
+ *
+ * 它们只在「刚生成完」这一屏有意义（历史条目只记自己那张图的 `sentFields`），
+ * 所以挂在 `run.image` 上单程传递，不进 `types.ts` 的持久形状。
+ */
+export interface GenerateNotice {
+  dropped: string[]
+  overridden: string[]
+  ignored: string[]
+}
+
+/**
+ * 旁路信息的属性名。
+ *
+ * 刻意用非枚举属性挂到图上（见 {@link attachGenerateNotice}）：图片对象会被并进
+ * `history`、可能被别处 `JSON.stringify` / 展开拷贝，多一个可枚举键就有机会漏进
+ * 落盘或快照里 —— 而它不是图片的固有字段。
+ */
+const GENERATE_NOTICE_KEY = '__generateNotice'
+
+/**
+ * 把三份清单挂到图片对象上（不改图的可枚举形状）。
+ *
+ * 挂在图上而不是另开一份模块状态：它的生命周期**恰好等于** `RunState.done` 里那张图 ——
+ * 面板卸载重挂、切模式回来，只要执行体还停在 done，摘要就还在；下一次生成 / 取消 / 清空
+ * 自然带走，不用额外清理。
+ * @param image - `createHttpBackend().generate()` 造出来的那张图（调用方独占的新对象）。
+ * @param notice - 三份清单。
+ * @returns 同一个对象（方便链式返回）。
+ */
+function attachGenerateNotice(image: GeneratedImage, notice: GenerateNotice): GeneratedImage {
+  try {
+    Object.defineProperty(image, GENERATE_NOTICE_KEY, {
+      value: notice,
+      enumerable: false,
+      configurable: true,
+    })
+  } catch {
+    // defineProperty 被拒绝（理论上不会，图片是普通对象）：摘要显示不出来而已，
+    // 绝不能因为它让一次已经出图并计费的生成被判失败。
+  }
+  return image
+}
+
+/**
+ * 读回一张图上挂着的生成旁路信息。
+ * @param image - `run.image`（历史条目上不会附带）。
+ * @returns 三份清单；没有（老宿主 / 刷新后重放的状态）时 undefined。
+ */
+export function generateNoticeOf(image: GeneratedImage | undefined): GenerateNotice | undefined {
+  if (image === undefined) return undefined
+  const notice = (image as GeneratedImage & { [GENERATE_NOTICE_KEY]?: GenerateNotice })[GENERATE_NOTICE_KEY]
+  if (typeof notice !== 'object' || notice === null) return undefined
+  return notice
+}
+
+/** 收敛「字符串数组」型清单：非数组 → 空数组，非字符串项丢弃。 */
+function toNoticeList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  return raw.filter((item): item is string => typeof item === 'string' && item !== '')
+}
+
 /**
  * 收敛一张图（历史条目 / 生成结果同形）。
  * @param raw - 宿主给的图对象。
@@ -450,6 +521,52 @@ function toStringMap(raw: unknown): Record<string, string> | undefined {
   return out
 }
 
+/**
+ * 草稿里「用户手改过」的字段表（P2-4，A 方案的输出格式跟随）。
+ *
+ * 键 = 请求体字段名（`output_format` / `aspect_ratio` / …），值恒为 `true`。
+ * 语义只有一条：**手改过的字段以面板为准，没改过的字段让配置里的值优先**
+ * （收敛逻辑在 `ImageGenPanel.tsx` 的 `snapExtra()`）。
+ *
+ * 它是**可选**的：旧草稿 / 旧宿主没有这个键 = 一个都没改过，此时配置值生效 ——
+ * 这正是升级后老用户第一次进面板想看到的行为。
+ */
+export type DraftTouched = Record<string, true>
+
+/**
+ * 收敛草稿里的 `touchedFields`。
+ *
+ * 只认值为 `true` 的键（或任意真值），键名限长、条数限量：这份表会被拼进请求体，
+ * 被手改过的草稿文件不该能凭它撑大请求 / 制造怪键。
+ * @param raw - 草稿里的 `touchedFields`。
+ * @returns 干净的字段表；形状不对时 `{}`。
+ */
+function toTouchedFields(raw: unknown): DraftTouched {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return {}
+  const out: DraftTouched = {}
+  for (const [name, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (Object.keys(out).length >= 64) break
+    if (!value) continue
+    if (name === '' || name.length > 64) continue
+    out[name] = true
+  }
+  return out
+}
+
+/**
+ * 读出一份草稿里「用户手改过的字段」。
+ *
+ * 单独做成函数而不是加进 `PanelDraft` 接口：`types.ts` 本轮有别的写入方，
+ * 而这条信息**只影响收敛策略**、不被任何界面直接渲染，旁路读取冲突面最小。
+ * @param draft - 宿主回的 / 内存里的草稿。
+ * @returns 字段表；旧草稿没有这个键时 `{}`（= 都没动过）。
+ */
+export function touchedFieldsOf(draft: PanelDraft | undefined): DraftTouched {
+  if (draft === undefined) return {}
+  const raw = (draft as PanelDraft & { touchedFields?: DraftTouched }).touchedFields
+  return raw === undefined ? {} : { ...raw }
+}
+
 /** 收敛一份草稿。
  * @param raw - 宿主给的 `draft`（`null` = 还没有草稿）。
  * @returns 草稿；没有/结构不成形时返回 undefined。
@@ -458,7 +575,7 @@ export function toPanelDraft(raw: unknown): PanelDraft | undefined {
   if (typeof raw !== 'object' || raw === null) return undefined
   const source = raw as Record<string, unknown>
   const params = (typeof source.params === 'object' && source.params !== null ? source.params : {}) as Record<string, unknown>
-  return {
+  const draft: PanelDraft = {
     prompt: asString(source.prompt, ''),
     params: {
       aspectRatio: asString(params.aspectRatio, ''),
@@ -477,6 +594,18 @@ export function toPanelDraft(raw: unknown): PanelDraft | undefined {
     referenceSlots: toReferenceSlots(source.referenceSlots),
     updatedAt: typeof source.updatedAt === 'number' && Number.isFinite(source.updatedAt) ? source.updatedAt : 0,
   }
+  /*
+   * P2-4：把「手改过的字段」旁路挂上去（只在这一份里非空时才挂）。
+   * 挂在返回对象上（而不是塞进 `PanelDraft` 接口）有两个好处：
+   *  - 旧草稿没有这个键 → 读出来的对象上就没有这个属性，`touchedFieldsOf()` 给 `{}`；
+   *  - `applyPendingImport` 的 `{ ...draft }` 回写会原样带着它，不会把「用户改过哪个」
+   *    在导入参考图那一次往返里悄悄丢掉。
+   */
+  const touched = toTouchedFields(source.touchedFields)
+  if (Object.keys(touched).length > 0) {
+    ;(draft as PanelDraft & { touchedFields?: DraftTouched }).touchedFields = touched
+  }
+  return draft
 }
 
 /**
@@ -641,11 +770,18 @@ export function createHttpBackend(): Backend {
           throw new GenerateError('生成失败', '宿主返回的图片结构不完整（缺少 id）', 'unknown')
         }
         const count = typeof body.count === 'number' && Number.isFinite(body.count) ? body.count : 1
-        return {
+        const result: GeneratedImage = {
           ...image,
           ...count > 1 ? { count } : {},
           seconds: image.seconds > 0 ? image.seconds : Math.round((Date.now() - started) / 1000),
         }
+        // P2-3：三份清单跟着这张图回面板，供结果条下方的「本次已忽略 / 已覆盖」摘要用。
+        // 老宿主没有这三个键 → 三个空数组（摘要不渲染），行为与改动前一致。
+        return attachGenerateNotice(result, {
+          dropped: toNoticeList(body.dropped),
+          overridden: toNoticeList(body.overridden),
+          ignored: toNoticeList(body.ignored),
+        })
       } catch (error) {
         // 宿主拒绝 / 网络失败 / 上游报错，全都变成面板能直接展示的「生成失败 + 原文」。
         if (error instanceof GenerateError) throw error
