@@ -25,7 +25,7 @@
  *
  *  1. 原来 `spawn('ffmpeg')` 靠宿主进程的 PATH。桌面版启动的宿主 PATH 里没有 ffmpeg，
  *     Node 抛的是子进程的 `error` 事件（`code = ENOENT`），我们把它当成「没有 ffmpeg」
- *     吞掉 —— 日志就停在那句「已排入队列」。而 `D:\DSH\tools\ffmpeg\bin\ffmpeg.exe`
+ *     吞掉 —— 日志就停在那句「已排入队列」。而本机 ffmpeg（`<tools>\ffmpeg\bin`）
  *     其实在用户 PATH 里、单张 7 MB 图 294 ms 就能出 17 KB 的缩略图。
  *  2. 静默期（5 分钟）只在**有请求进来**时才被检查，队列自己不会醒 —— 条目永远卡在
  *     pending 里，等下一次打开面板也没用（`queueThumb` 对已在队列的 id 直接 return）。

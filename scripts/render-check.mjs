@@ -361,7 +361,8 @@ const stageImage = {
   aspectRatio: '9:16',
   resolution: '1K',
   createdAt: Date.UTC(2026, 10, 15, 10, 23),
-  autoSavedPath: 'D:\\DSH\\.dsh-imagegen\\out\\2026-11-15_182348_gpt-image-2.5-flare.png',
+  // 中性占位：夹具只验「已保存到 …」这行怎么排版，不暴露任何本机目录。
+  autoSavedPath: 'D:\\work\\dsh-imagegen\\out\\2026-11-15_182348_gpt-image-2.5-flare.png',
   model: 'openai/gpt-image-2.5-flare',
   sentFields: { aspect_ratio: '9:16', quality: 'medium', n: '1', output_format: 'png', background: 'auto' },
 }
