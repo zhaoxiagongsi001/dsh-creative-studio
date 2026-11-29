@@ -36,7 +36,7 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process'
 import { statSync } from 'node:fs'
-import { mkdir, readFile, rename, rm, stat } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { imageOutDir } from './config-store.ts'
 import { hostLog } from './log-store.ts'
@@ -383,7 +383,82 @@ async function sizeOf(file: string): Promise<number> {
   }
 }
 
-/** 生成一张缩略图（先写临时文件再改名，避免半截文件被当成缓存）。 */
+/**
+ * 把缩略图直接写到 stdout，由宿主接住字节落盘（2026-11-29 真机定位）。
+ *
+ * 为什么不再让 ffmpeg 写文件：DSH 进程 spawn 出的子进程**读得到源图、写不进任何
+ * 用户目录** —— 数据目录与 `%TEMP%` 都报 `Could not open file`（EACCES），而同一
+ * 进程的 Node 写日志、写索引、写草稿都正常。也就是说「谁写」比「写哪」更关键：
+ * 子进程受写限制，宿主不受。所以子进程只负责编码，把 JPEG 从 stdout 递回来，
+ * 落盘由 Node 做 —— 这条链路不依赖子进程的写权限。
+ *
+ * 上限 8 MB：160px JPEG 只有几 KB，这个闸只是防止意外把内存撑爆。
+ */
+function runFfmpegPipe(binary: string, source: string): Promise<{ ok: boolean; bytes?: Buffer; error?: string }> {
+  return new Promise((resolve) => {
+    let child: ChildProcess | undefined
+    let settled = false
+    let stderr = ''
+    let timeout: ReturnType<typeof setTimeout> | undefined
+    const chunks: Buffer[] = []
+    let total = 0
+    const done = (result: { ok: boolean; bytes?: Buffer; error?: string }): void => {
+      if (settled) return
+      settled = true
+      if (timeout !== undefined) clearTimeout(timeout)
+      if (child !== undefined && activeChild === child) activeChild = undefined
+      resolve(result)
+    }
+    const args = [
+      '-y', '-loglevel', 'error',
+      '-i', source,
+      '-vf', `scale=${THUMB_WIDTH}:-1`,
+      '-q:v', String(THUMB_QUALITY),
+      // 显式指定 mjpeg + image2pipe：不靠扩展名推断，输出只走 stdout。
+      '-f', 'image2pipe', '-c:v', 'mjpeg', '-',
+    ]
+    try {
+      child = spawn(binary, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
+    } catch (error) {
+      done({ ok: false, error: `spawn 失败：${error instanceof Error ? error.message : String(error)}` })
+      return
+    }
+    const spawned = child
+    activeChild = spawned
+    spawned.stdout?.on('data', (chunk: Buffer) => {
+      total += chunk.length
+      if (total > 8 * 1024 * 1024) {
+        spawned.kill()
+        done({ ok: false, error: '缩略图产物超过 8 MB（异常）' })
+        return
+      }
+      chunks.push(chunk)
+    })
+    spawned.stderr?.on('data', (chunk: Buffer) => {
+      if (stderr.length < 500) stderr += chunk.toString('utf8')
+    })
+    spawned.on('error', (error: NodeJS.ErrnoException) => {
+      lastSpawnCode = error.code ?? error.message
+      forgetFfmpeg()
+      done({ ok: false, error: `spawn 失败（${lastSpawnCode}）：${error.message}` })
+    })
+    spawned.on('close', (code) => {
+      if (code === 0 && total > 0) {
+        done({ ok: true, bytes: Buffer.concat(chunks, total) })
+        return
+      }
+      const first = stderr.trim().split('\n')[0] ?? ''
+      done({ ok: false, error: `ffmpeg ${code === null ? '被信号终止' : `退出码 ${code}`}${first === '' ? '' : `：${first}`}` })
+    })
+    timeout = setTimeout(() => {
+      spawned.kill()
+      done({ ok: false, error: `超过 ${FFMPEG_TIMEOUT_MS / 1000}s 没跑完` })
+    }, FFMPEG_TIMEOUT_MS)
+    timeout.unref?.()
+  })
+}
+
+/** 生成一张缩略图（管道取字节，临时文件由宿主写，避免子进程写权限问题）。 */
 async function generateThumb(id: string, source: string): Promise<GeneratedThumb> {
   const startedAt = Date.now()
   const binary = resolveFfmpeg()
@@ -394,10 +469,24 @@ async function generateThumb(id: string, source: string): Promise<GeneratedThumb
   const temp = `${target}.tmp-${process.pid}-${Date.now()}.jpg`
   try {
     await mkdir(thumbDir(), { recursive: true })
-    const run = await runFfmpeg(binary, source, temp)
-    if (!run.ok) {
-      await rm(temp, { force: true })
-      return { ok: false, ms: Date.now() - startedAt, error: run.error }
+    const run = await runFfmpegPipe(binary, source)
+    if (run.ok && run.bytes !== undefined) {
+      // 先写同目录临时文件再改名：半截文件不会被当成缓存。
+      await writeFile(temp, run.bytes)
+      await rename(temp, target)
+      return { ok: true, ms: Date.now() - startedAt, bytes: run.bytes.length }
+    }
+    /*
+     * 极端环境里子进程连管道都不给接（`spawn EPERM`）：那是另一类限制，管道方案
+     * 无从谈起，退回「让 ffmpeg 自己写文件」的老路 —— 正常情况下它照样能出图。
+     */
+    if (!/spawn 失败/u.test(run.error ?? '')) {
+      return { ok: false, ms: Date.now() - startedAt, error: run.error ?? '没有拿到缩略图字节' }
+    }
+    const fileRun = await runFfmpeg(binary, source, temp)
+    if (!fileRun.ok) {
+      await rm(temp, { force: true }).catch(() => {})
+      return { ok: false, ms: Date.now() - startedAt, error: fileRun.error }
     }
     await rename(temp, target)
     return { ok: true, ms: Date.now() - startedAt, bytes: await sizeOf(target) }
