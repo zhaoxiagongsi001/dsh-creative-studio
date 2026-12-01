@@ -747,6 +747,31 @@ function HistoryScroller(props: { children: React.ReactNode; itemCount: number }
     event.stopPropagation()
   }
 
+  /**
+   * 键盘浏览历史（2026-12-01 P1-7）。
+   *
+   * 之前只有鼠标能横向滚：视口不可聚焦、自绘滚动条是 `div`，从第 28 张起的历史图
+   * 键盘根本到不了。这里让视口成为 Tab 停靠点，方向键按列宽步进（Home/End 到两端）。
+   * 注意不要吃掉上下键 —— 那是页面滚动，用户还在用它。
+   */
+  const onViewportKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
+    const el = viewport.current
+    if (el === null) return
+    const max = el.scrollWidth - el.clientWidth
+    if (max <= 1) return
+    const step = THUMB_SIZE + 8
+    const moves: Record<string, number> = {
+      ArrowLeft: el.scrollLeft - step,
+      ArrowRight: el.scrollLeft + step,
+      Home: 0,
+      End: max,
+    }
+    const target = moves[event.key]
+    if (target === undefined) return
+    event.preventDefault()
+    scrollTo(el, Math.min(Math.max(target, 0), max))
+  }
+
   return (
     <div className={css.historyScroller}>
       <div
@@ -755,6 +780,10 @@ function HistoryScroller(props: { children: React.ReactNode; itemCount: number }
         onScroll={sync}
         onPointerDown={onViewportDown}
         onClickCapture={onClickCapture}
+        onKeyDown={onViewportKeyDown}
+        tabIndex={0}
+        role="group"
+        aria-label="历史缩略图，左右方向键滚动"
         data-act="history-viewport"
       >
         {props.children}
@@ -871,7 +900,12 @@ export function HistoryStrip(props: HistoryStripProps): React.JSX.Element {
       <div className={css.historyHead}>
         <ClockIcon />
         历史记录
-        <span>最近 {props.items.length} 张</span>
+        {/* 2026-12-01 P1-6：数字必须说清「显示了几张」，否则「最近 138 张」配 80 个缩略图
+            看起来就像数据丢了。 */}
+        <span>
+          最近 {props.items.length} 张
+          {hidden > 0 ? ` · 已显示 ${shown.length}` : ''}
+        </span>
         {/*
           行内提示（原来是浮在面板底部的 `.toast`）。
           `role="status"` 让读屏软件也能播报；`title` 兜住单行省略掉的长消息。
@@ -885,6 +919,20 @@ export function HistoryStrip(props: HistoryStripProps): React.JSX.Element {
             {props.notice.kind === 'err' && <WarnIcon size={12} />}
             <span className={css.noticeText}>{props.notice.text}</span>
           </span>
+        )}
+        {/*
+          2026-12-01 P1-6：「查看全部」原来排在横向列表末尾（第 41 列、约 3 屏外），
+          首屏根本看不见。挪到标题行常驻 —— 它是这一行唯一需要「继续加载」的动作。
+        */}
+        {hidden > 0 && (
+          <button
+            className={css.more}
+            type="button"
+            title={`还有 ${hidden} 张没渲染，点一下全部加载`}
+            onClick={() => { setLimit(props.items.length) }}
+          >
+            查看全部
+          </button>
         )}
         <button className={css.clear} type="button" onClick={props.onClear}>清空</button>
       </div>
@@ -903,28 +951,6 @@ export function HistoryStrip(props: HistoryStripProps): React.JSX.Element {
               {...contextMenu === undefined ? {} : { onContextMenu: contextMenu }}
             />
           ))}
-          {hidden > 0 && (
-            <button
-              className={css.btn}
-              type="button"
-              style={{
-                width: THUMB_SIZE,
-                height: THUMB_SIZE,
-                padding: 4,
-                flexDirection: 'column',
-                gap: 2,
-                fontSize: 11.5,
-                lineHeight: '14px',
-                whiteSpace: 'normal',
-                textAlign: 'center',
-              }}
-              title={`还有 ${hidden} 张没渲染，点一下全部加载`}
-              onClick={() => { setLimit(props.items.length) }}
-            >
-              查看全部
-              <span>共 {props.items.length} 张</span>
-            </button>
-          )}
         </div>
       </HistoryScroller>
     </div>

@@ -704,6 +704,14 @@ export function ImageGenPanel(): React.JSX.Element {
    */
   const run = useSyncExternalStore(subscribeRunner, runnerState, runnerState)
   const [configOpen, setConfigOpen] = useState(false)
+  /**
+   * 配置弹层里的保存失败原因（2026-12-01 P1-1）。
+   *
+   * 必须走 props 画进弹层：`notify` 渲染在历史行，被 `.overlay`（z-index 50）整片盖住 ——
+   * 用户在弹层里点「保存」，屏幕上什么都不会发生，然后带着旧配置去生成。
+   * 上一版（0.5.0）加了 `ConfigModal.error` 通道却没有任何调用方传它，这条是补上接线。
+   */
+  const [configError, setConfigError] = useState<string | undefined>(undefined)
   const [pulling, setPulling] = useState(false)
   /** 阶段计时（秒）。初值按运行态的 `startedAt` 反推 —— 切回来时秒表不从 0 重数。 */
   const [elapsedSec, setElapsedSec] = useState(() => runningElapsedSec(run))
@@ -1630,7 +1638,7 @@ export function ImageGenPanel(): React.JSX.Element {
 
   // --------------------------------------------------------------- 配置
 
-  const openConfig = useCallback((): void => { setConfigOpen(true) }, [])
+  const openConfig = useCallback((): void => { setConfigError(undefined); setConfigOpen(true) }, [])
 
   const pullModels = useCallback(async (): Promise<void> => {
     if (config === undefined) return
@@ -1656,11 +1664,15 @@ export function ImageGenPanel(): React.JSX.Element {
       const saved = await backend.saveConfig(next, plainKey)
       setConfig(saved)
       setHostError(undefined)
+      setConfigError(undefined)
       setConfigOpen(false)
       notify(saved.hasKey ? '配置已保存' : '已保存，但还没有可用的 Key', saved.hasKey ? 'ok' : 'err')
       if (models.length === 0) void pullModels()
     } catch (error) {
-      notify(`保存失败：${error instanceof Error ? error.message : String(error)}`, 'err')
+      const message = error instanceof Error ? error.message : String(error)
+      // 弹层内的错误条（用户看得见）+ 历史行的轻提示（关掉弹层后也能回看）。
+      setConfigError(message)
+      notify(`保存失败：${message}`, 'err')
     }
   }, [models.length, pullModels, notify])
 
@@ -1909,6 +1921,7 @@ export function ImageGenPanel(): React.JSX.Element {
           models={models}
           pulling={pulling}
           {...modelCaps === undefined ? {} : { capabilities: modelCaps }}
+          {...configError === undefined ? {} : { error: configError }}
           onPullModels={() => { void pullModels() }}
           onSave={(next, plainKey) => { void saveConfig(next, plainKey) }}
           onClose={() => { setConfigOpen(false) }}

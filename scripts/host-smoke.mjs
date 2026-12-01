@@ -127,7 +127,7 @@ async function hit(method, route, { body, headers } = {}) {
   const text = await response.text()
   let parsed
   try { parsed = JSON.parse(text) } catch { parsed = undefined }
-  return { status: response.status, body: parsed, text }
+  return { status: response.status, body: parsed, text, headers: Object.fromEntries(response.headers) }
 }
 
 // ------------------------------------------------------------- 逐条验证
@@ -414,6 +414,17 @@ if (typeof firstId === 'string' && firstId !== '') {
   const thumb = await hit('GET', `/dsh-creative/image/${firstId}?thumb=1`)
   check('GET /image/<id>?thumb=1 200', thumb.status === 200, String(thumb.status))
   check('/image/<id>?thumb=1 有字节', thumb.text.length > 200, `${thumb.text.length} chars`)
+  /*
+   * 图片响应的安全头（2026-12-01 P1-4）。
+   *
+   * `media_type` 来自上游，原样当 content-type 会让被控网关在同源下渲染 HTML/JS。
+   * 这里钉住两件事：必须带 nosniff；content-type 必须落在图片白名单里。
+   */
+  check('/image 回 nosniff', String(thumb.headers['x-content-type-options'] ?? '') === 'nosniff',
+    String(thumb.headers['x-content-type-options']))
+  const imageType = String(thumb.headers['content-type'] ?? '')
+  check('/image 的 content-type 在图片白名单内',
+    ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/svg+xml'].includes(imageType), imageType)
   /*
    * 缩略图模块的静态契约（2026-11-17）：路径约定 + 没缓存时安全返回 undefined。
    * 真机实测收益：整库 146 张 283 MB → 缩略图合计约 1 MB（约 280 倍），

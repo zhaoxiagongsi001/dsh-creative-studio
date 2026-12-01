@@ -467,7 +467,46 @@ async function handleImageDetail(req: IncomingMessage, res: ServerResponse): Pro
   writeJson(res, 200, { ok: true, image: toClientImage(entry) })
 }
 
-/** 文件字节数；拿不到（文件不在 / 不是普通文件）返回 undefined。 */
+/**
+ * 允许浏览器按图片渲染的 MIME 白名单（2026-12-01 P1-4）。
+ *
+ * 为什么必须有：`media_type` 来自上游响应，自定义网关可以填任意值；原样当
+ * `content-type` 返回，就等于允许上游在 `127.0.0.1:<DSH端口>` 这个同源下渲染 HTML/JS
+ * （同源可调 `/config`、`/generate`、`/open`、`/logs`）—— 把「上游内容」升级成「同源脚本」。
+ * 认不出的类型一律按二进制下发，浏览器下载而不是渲染。
+ */
+const SAFE_IMAGE_TYPES: ReadonlySet<string> = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  'image/svg+xml',
+])
+
+/**
+ * 把上游给的 MIME 收敛成白名单内的类型。
+ * @param mediaType - 索引里存的 `mediaType`（可能缺失或任意）。
+ * @returns 可安全下发的 `content-type`。
+ */
+function safeContentType(mediaType: string): string {
+  const normalized = mediaType.trim().toLowerCase()
+  return SAFE_IMAGE_TYPES.has(normalized) ? normalized : 'application/octet-stream'
+}
+
+/**
+ * SVG 的额外响应头。
+ *
+ * SVG 在 `<img>` 里不执行脚本，但**顶层导航**会 —— 而 `/image/<id>` 可能被地址栏直接打开。
+ * 一条 `sandbox` CSP 就能堵住，且不影响面板里的 `<img>` 渲染。
+ * @param mediaType - 索引里存的 `mediaType`。
+ * @returns 额外响应头（非 SVG 时为空对象）。
+ */
+function contentTypeGuards(mediaType: string): Record<string, string> {
+  if (mediaType.trim().toLowerCase() !== 'image/svg+xml') return {}
+  return { 'content-security-policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'" }
+}
+
+/** 读文件大小（不存在/不是文件都返回 undefined）。 */
 async function sizeOfFile(file: string): Promise<number | undefined> {
   try {
     const info = await stat(file)
@@ -555,6 +594,7 @@ async function handleImage(req: IncomingMessage, res: ServerResponse): Promise<v
       res.writeHead(200, {
         'content-type': 'image/jpeg',
         'content-length': String(thumb.length),
+        'x-content-type-options': 'nosniff',
         'cache-control': 'private, max-age=31536000, immutable',
         'referrer-policy': 'no-referrer',
       })
@@ -576,8 +616,15 @@ async function handleImage(req: IncomingMessage, res: ServerResponse): Promise<v
   }
 
   res.writeHead(200, {
-    'content-type': entry.mediaType,
+    'content-type': safeContentType(entry.mediaType),
     'content-length': String(fileSize),
+    /*
+     * 2026-12-01 P1-4：`media_type` 来自上游（自定义网关可任意填），原样当 content-type
+     * 就等于允许上游在同源下渲染 HTML/JS。这里只认图片白名单，其余按二进制下发；
+     * `nosniff` 再堵住「按内容嗅探成 HTML」这条路。
+     */
+    'x-content-type-options': 'nosniff',
+    ...contentTypeGuards(entry.mediaType),
     /*
      * 缓存策略分两种，这个区分很关键：
      *  - 普通原图请求：内容永不变 → 长期 immutable 缓存；
