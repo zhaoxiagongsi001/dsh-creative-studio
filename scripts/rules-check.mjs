@@ -340,6 +340,33 @@ const tableProblems = CASES.filter((item) => {
 })
 check(`分工表编号与 Δ 一致（${CASES.length} 组）`, tableProblems.length === 0, tableProblems.map((item) => item.name).join(','))
 
+/*
+ * 分工表描述必须与「这张图这次真正负责的维度」一致（2026-12-01 P1-3）。
+ *
+ * 旧实现按「人物图 + 换身材」硬编码成「脸 / 身形 / 姿态」，而 A2 只取的 face/body ——
+ * 于是分工表说「姿态取自参考图 1」，L2 又说「姿态完全按原图」，同一份提示词自相矛盾。
+ * 这条断言盯三个方向：取了的维度必须写出来；没取的维度一个都不许出现；否定句（「不取图中…」）不算。
+ */
+const DIM_WORDS = { face: ['脸'], body: ['身形'], pose: ['姿态'] }
+const dimProblems = []
+for (const item of planCases) {
+  const delta = buildDelta(item.options)
+  const lines = referencePlanText(delta)
+  delta.referencePlan.forEach((entry, index) => {
+    const line = lines[index + 1] ?? ''
+    // 只看分号前的肯定句（「只取 X；不取图中人物与场景」的后半句不参与判定）。
+    const positive = line.split('；')[0]
+    for (const [dim, words] of Object.entries(DIM_WORDS)) {
+      const hit = words.some((word) => positive.includes(word))
+      const wanted = entry.dimensions.includes(dim)
+      if (wanted !== hit) {
+        dimProblems.push(`${item.name}: 参考图 ${entry.index} 的 ${dim}（应含=${wanted}，实际=${hit}）`)
+      }
+    }
+  })
+}
+check('分工表描述与 Δ 维度一致（没取的维度不许说成取自这张图）', dimProblems.length === 0, dimProblems.join('; '))
+
 /** 生图槽标签必须能在分工表里逐字找到（断言 6）。 */
 const labelProblems = []
 for (const { item, bundle } of bundles) {

@@ -129,13 +129,37 @@ export function referencePlanText(delta: Delta): string[] {
   return lines
 }
 
-/** 一张参考图在分工表里的说明（「只取什么、不取什么」）。 */
+/**
+ * 一张参考图在分工表里的说明（「只取什么、不取什么」）。
+ *
+ * 2026-12-01 P1-3：**按这张图这次真正负责的维度来说**，不再按「是不是人物图 + 要不要换身材」
+ * 硬编码。旧实现给 A2 的人物图写成「脸 / 身形 / **姿态**都从这张取」，而 `buildDelta` 给 A2
+ * 登记的维度只有 face/body —— 于是分工表与 L2 的「姿态…完全按原图」正面矛盾，
+ * 坏串还固化进了 golden 05/06/07。
+ * @param entry - 分工表里的一项（`dimensions` 就是这张图要提供的维度）。
+ * @returns 人话描述。
+ */
 function roleDescription(entry: ReferencePlanEntry): string {
   if (entry.role === 'face') {
-    if (entry.needFullBody) {
+    const dims = entry.dimensions
+    // A1（以及任何只取面部的场景）：单维度，保持原来那句最短的说法。
+    if (dims.length === 1 && dims[0] === 'face') {
+      return '面部图（只取脸、脸型、肤色；不取图中其他内容）'
+    }
+    const parts: string[] = []
+    if (dims.includes('face')) parts.push('脸')
+    if (dims.includes('body')) parts.push('身形')
+    if (dims.includes('pose')) parts.push('姿态')
+    /*
+     * A3（三维全取）保持原来那句逐字不变 —— 它本来就是对的，改文案只会白改一组快照。
+     * 只有「缺姿态」的 A2 需要新说法。
+     */
+    if (parts.length === 3) {
       return '人物图（脸 / 身形 / 姿态都从这张取；这张要能看清全身，否则生图会编）'
     }
-    return '面部图（只取脸、脸型、肤色；不取图中其他内容）'
+    const what = parts.length > 0 ? parts.join(' / ') : '人物'
+    const cover = entry.needFullBody ? '全身' : '身形'
+    return `人物图（${what}从这张取；这张要能看清${cover}，否则生图会编）`
   }
   if (entry.role === 'clothing') return '服装图（只取衣服的款式/颜色/面料/图案；不取图中人物与场景）'
   return '姿态图（只取身体重心、躯干朝向、四肢角度与手部动作；不取图中人物与场景）'

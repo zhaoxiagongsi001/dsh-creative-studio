@@ -180,6 +180,50 @@ function geminiPlan(input: GenerateInput, settings: ProviderSettings, apiKey: st
   }
 }
 
+/**
+ * OpenAI 官方图像接口认的额外参数（2026-12-01 P1-2）。
+ *
+ * 其余键一律不发：出厂默认的 `provider`（OpenRouter 路由字段）以前会被原样塞进
+ * OpenAI 请求体，官方对未知参数报 400 —— 切到「OpenAI 兼容」并指向官方时每次必挂，
+ * 而报错只有上游原文，看不出是我们多塞了东西。
+ */
+const OPENAI_EXTRA_KEYS: ReadonlySet<string> = new Set([
+  'background',
+  'output_format',
+  'output_compression',
+  'moderation',
+  'style',
+  'user',
+])
+
+/**
+ * 按白名单筛「额外参数」。
+ * @param extraJson - 配置里的额外参数原文。
+ * @param allowed - 该协议认的键。
+ * @returns 过滤后的 JSON 原文（无合法键时为空串）与被拒的键名。
+ */
+function filterExtra(
+  extraJson: string,
+  allowed: ReadonlySet<string>,
+): { json: string; rejected: string[] } {
+  try {
+    const parsed: unknown = JSON.parse(extraJson)
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      return { json: '', rejected: [] }
+    }
+    const kept: Record<string, unknown> = {}
+    const rejected: string[] = []
+    for (const [key, value] of Object.entries(parsed)) {
+      if (allowed.has(key)) kept[key] = value
+      else rejected.push(key)
+    }
+    return { json: JSON.stringify(kept), rejected }
+  } catch {
+    // 配置写入时已校验过 JSON；这里静默跳过（与 `applyExtraParams` 的口径一致）。
+    return { json: '', rejected: [] }
+  }
+}
+
 /** OpenAI 兼容协议的 `images/generations` 计划。 */
 function openaiPlan(input: GenerateInput, settings: ProviderSettings, apiKey: string): GenerationPlan {
   const body: Record<string, unknown> = {
@@ -209,7 +253,12 @@ function openaiPlan(input: GenerateInput, settings: ProviderSettings, apiKey: st
    * 它们不接受额外参数覆盖，冲突记 `ignored`。
    */
   const protectedKeys = new Set(['model', 'prompt', 'response_format', 'n', 'size', 'quality'])
-  const { overridden, ignored } = applyExtraParams(body, settings.extraJson, protectedKeys)
+  const extra = filterExtra(settings.extraJson, OPENAI_EXTRA_KEYS)
+  const { overridden, ignored } = applyExtraParams(body, extra.json, protectedKeys)
+  if (extra.rejected.length > 0) {
+    ignored.push(...extra.rejected)
+    dropped.push(`额外参数（OpenAI 接口不认）：${extra.rejected.join('、')}`)
+  }
 
   return {
     url: joinUrl(settings.baseUrl, '/images/generations'),

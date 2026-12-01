@@ -525,6 +525,32 @@ check(
   JSON.stringify(gemini.dropped),
 )
 
+// c2) openai 请求体不许带 provider（2026-12-01 P1-2）
+//
+// `provider` 是 OpenRouter 的路由字段，官方 OpenAI 对未知参数报 400；0.5.0 只给 gemini
+// 做了「不合并」，openai 一直在原样塞。这四条钉住新口径：不认的键记 ignored + 说原因，
+// 认的键（output_compression 等）仍能透传。
+const openaiPlan = providersSrc.planGeneration(
+  baseInput,
+  planSettings('openai', '{\n  "provider": { "sort": "price" }\n}'),
+  'sk-smoke',
+  undefined,
+)
+check('openai 请求体不含 provider', !('provider' in openaiPlan.body), JSON.stringify(openaiPlan.body))
+check('openai 把不认的额外参数记进 ignored', openaiPlan.ignored.includes('provider'), JSON.stringify(openaiPlan.ignored))
+check(
+  'openai 的 dropped 写明接口不认这些键',
+  openaiPlan.dropped.some((item) => item.includes('OpenAI 接口不认') && item.includes('provider')),
+  JSON.stringify(openaiPlan.dropped),
+)
+const openaiKept = providersSrc.planGeneration(
+  baseInput,
+  planSettings('openai', '{"output_compression":80}'),
+  'sk-smoke',
+  undefined,
+)
+check('openai 白名单内的额外参数仍能透传', openaiKept.body.output_compression === 80, JSON.stringify(openaiKept.body))
+
 // d) 四协议 ignored / overridden 形状与语义一致（配置键不静默丢失）
 const protocolPlans = ['openrouter', 'openai', 'gemini', 'custom'].map((protocol) =>
   providersSrc.planGeneration(
