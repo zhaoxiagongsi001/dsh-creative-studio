@@ -378,7 +378,11 @@ async function handleModels(req: IncomingMessage, res: ServerResponse): Promise<
 
   const force = (req.url ?? '').includes('refresh=1')
   try {
-    const { models } = await getImageModels(current.settings.baseUrl, undefined, force)
+    /*
+     * 2026-12-01 P2-A6：目录请求必须有上限。`timeoutSec` 只管生图那一跳，而拉目录发生在
+     * 它之前 —— 上游半死时点「生成」会停在「准备中」，点取消也中止不了这一跳。
+     */
+    const { models } = await getImageModels(current.settings.baseUrl, AbortSignal.timeout(10_000), force)
     writeJson(res, 200, { ok: true, source: `${current.settings.baseUrl}/images/models`, models })
   } catch (error) {
     writeJson(res, 502, failure('upstream', `拉模型列表失败：${error instanceof Error ? error.message : String(error)}`))
@@ -413,7 +417,12 @@ async function handleCapabilities(req: IncomingMessage, res: ServerResponse): Pr
   }
 
   try {
-    const capabilities = await getModelCapabilities(current.settings.baseUrl, model.trim(), resolution)
+    const capabilities = await getModelCapabilities(
+      current.settings.baseUrl,
+      model.trim(),
+      resolution,
+      AbortSignal.timeout(10_000),
+    )
     writeJson(res, 200, { ok: true, capabilities })
   } catch (error) {
     writeJson(res, 502, failure('upstream', `拉模型能力失败：${error instanceof Error ? error.message : String(error)}`))
@@ -823,7 +832,8 @@ async function handleGenerate(req: IncomingMessage, res: ServerResponse): Promis
   let supportsStreaming: boolean | undefined
   if (current.settings.protocol === 'openrouter') {
     try {
-      const models = await getImageModels(current.settings.baseUrl)
+      // P2-A6：这一跳同样要有超时，否则网络半死时「准备中」会一直挂着。
+      const models = await getImageModels(current.settings.baseUrl, AbortSignal.timeout(10_000))
       params = models.params.get(input.model)
       // `stream` 不在 `supported_parameters` 里 —— 它在目录条目的顶层
       // `supports_streaming` 上，得从模型列表里单独取一次。

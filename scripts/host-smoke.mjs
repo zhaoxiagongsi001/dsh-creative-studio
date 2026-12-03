@@ -34,6 +34,7 @@ const mod = await import(pathToFileURL(path.join(root, 'lib', 'index.js')).href)
  * 新逻辑只会测了个寂寞。
  */
 const providersSrc = await import(pathToFileURL(path.join(root, 'src', 'providers.ts')).href)
+const openrouterSrc = await import(pathToFileURL(path.join(root, 'src', 'openrouter.ts')).href)
 const configSrc = await import(pathToFileURL(path.join(root, 'src', 'config-store.ts')).href)
 
 // ------------------------------------------------------- 假 webServer 装配
@@ -507,6 +508,50 @@ check(
   '无能力表时被裁字段如实记 dropped',
   noTableKeys.every((key) => noTable.dropped.some((item) => item.startsWith(key))),
   JSON.stringify(noTable.dropped),
+)
+
+// b2) 配置独有的键不许绕过能力表（2026-12-01 P2-A1）
+//
+// 旧实现只保护「面板提交的键」，配置里的 `{"n":4}` / `{"seed":42}` 照样写进 body ——
+// 模型没声明这个字段，违背插件最核心的「key 缺失 = 不支持、一个都不发」。
+const noNParams = {
+  aspect_ratio: { type: 'enum', values: ['16:9'] },
+  output_format: { type: 'enum', values: ['png'] },
+}
+const configN = providersSrc.planGeneration(baseInput, planSettings('openrouter', '{"n":4}'), 'sk-smoke', noNParams)
+check('配置里的 n 不绕过能力表（body 无 n）', !('n' in configN.body), JSON.stringify(configN.body))
+check('被面板压住的 n 记进 ignored', configN.ignored.includes('n'), JSON.stringify({ ignored: configN.ignored, dropped: configN.dropped }))
+const configSeed = providersSrc.planGeneration(baseInput, planSettings('openrouter', '{"seed":42}'), 'sk-smoke', noNParams)
+check('模型没声明的 seed 不进 body', !('seed' in configSeed.body), JSON.stringify(configSeed.body))
+check(
+  '被能力表拒的配置键在 dropped 里说明原因',
+  configSeed.dropped.some((item) => item.includes('seed') && item.includes('未发送')),
+  JSON.stringify(configSeed.dropped),
+)
+const seedDeclared = providersSrc.planGeneration(
+  baseInput,
+  planSettings('openrouter', '{"seed":42}'),
+  'sk-smoke',
+  { ...noNParams, seed: { type: 'boolean' } },
+)
+check('模型声明了的配置键仍照发（seed 对照组）', seedDeclared.body.seed === 42, JSON.stringify(seedDeclared.body))
+
+// b3) 流式开关不再出现在参数表（2026-12-01 P2-A3）
+const streamFields = openrouterSrc.parametersFrom({ output_format: { type: 'enum', values: ['png'] } }, true)
+check(
+  '模型支持 SSE 时也不显示「流式预览」开关（本版未接）',
+  !streamFields.some((field) => field.name === 'stream'),
+  JSON.stringify(streamFields.map((field) => field.name)),
+)
+
+// b4) gemini 一次只出一张（2026-12-01 P2-A2）
+const geminiMulti = providersSrc.planGeneration({ ...baseInput, count: 3 }, planSettings('gemini', '{}'), 'k', undefined)
+const geminiConfig = geminiMulti.body.generationConfig ?? {}
+check('gemini 不发 candidateCount', !('candidateCount' in geminiConfig), JSON.stringify(geminiConfig))
+check(
+  'gemini 的张数被忽略且写进 dropped',
+  geminiMulti.dropped.some((item) => item.includes('Gemini 图像模型一次只出一张')),
+  JSON.stringify(geminiMulti.dropped),
 )
 
 // c) gemini 请求体顶层只允许 contents / generationConfig

@@ -36,7 +36,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { createHttpBackend, hasFullDetail, touchedFieldsOf, type DraftTouched } from './api.ts'
 import { cancelGenerate, clearGeneratedStage, dismissGenerateError, runnerState, startGenerate, subscribeRunner } from './generate-runner.ts'
 import { ArtDefs } from './art.tsx'
-import { Composer, GLOBAL_MAX_REFERENCES, isHiddenParam, MAX_REFERENCES_TOTAL_CHARS, prepareReference, referenceLimit, referencesRequired, type ParamState, type Reference } from './Composer.tsx'
+import { Composer, GLOBAL_MAX_REFERENCES, isHiddenParam, LEGACY_FIELDS, MAX_REFERENCES_TOTAL_CHARS, prepareReference, referenceLimit, referencesRequired, type ParamState, type Reference } from './Composer.tsx'
 import { ConfigModal } from './ConfigModal.tsx'
 import { WarnIcon } from './icons.tsx'
 import { fieldLabelOf } from './labels.ts'
@@ -350,7 +350,14 @@ export function planConfigConflicts(
     const wanted = normalizeFieldValue(configured[field.name])
     // 空值 / 对象与数组不参与比较（见 normalizeFieldValue 的注释）。
     if (wanted === undefined || wanted === '') continue
-    if (wanted === normalizeFieldValue(panelFieldValue(field.name, params, extra))) continue
+    const panelValue = normalizeFieldValue(panelFieldValue(field.name, params, extra)) ?? ''
+    /*
+     * 2026-12-01 P2-A5：**可留空字段留空 = 没设**，配置值会作为默认生效 —— 这不是冲突。
+     * 旧判据把「面板空 vs 配置 2K」算成「配置不生效」，还写着「面板上选的值会原样发出」，
+     * 方向正好反了：用户按提示去删配置，等于把自己想要的 2K 删掉。
+     */
+    if (field.clearable === true && panelValue === '') continue
+    if (wanted === panelValue) continue
     out.push(field.label)
   }
   return out
@@ -1160,9 +1167,17 @@ export function ImageGenPanel(): React.JSX.Element {
    * 判据与边界全在 {@link planConfigConflicts} 里（纯函数）；这里只负责把它接到当下的
    * 配置与面板值上。渲染在左栏底部（带「去改连接配置」按钮，见下面 return 里那一段）。
    */
+  /**
+   * 「配置 vs 面板」的比较字段（2026-12-01 P2-A4）。
+   *
+   * 有参数表时用 `visibleParameters`；openai / gemini / custom 三种协议的 `/models`
+   * 恒为空，面板此时渲染的是 `LEGACY_FIELDS` 那四项 —— 判据必须跟**界面上真正显示的字段**
+   * 同源，否则这三种协议下「配置不生效」提示永远不出现。
+   */
+  const conflictFields = visibleParameters.length > 0 ? visibleParameters : LEGACY_FIELDS
   const overriddenFields = useMemo(
-    () => planConfigConflicts(config?.extraJson ?? '', visibleParameters, params, extra),
-    [config?.extraJson, visibleParameters, params, extra],
+    () => planConfigConflicts(config?.extraJson ?? '', [...conflictFields], params, extra),
+    [config?.extraJson, conflictFields, params, extra],
   )
 
   const preview = useMemo(() => {

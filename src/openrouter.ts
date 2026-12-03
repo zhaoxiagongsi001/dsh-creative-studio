@@ -525,7 +525,15 @@ export function parametersFrom(params: SupportedParameters, supportsStreaming: b
     }
     out.push(next)
   }
-  if (supportsStreaming) out.push({ ...STREAM_FIELD })
+  /*
+   * 2026-12-01 P2-A3：**不再提供「流式预览」开关**。
+   *
+   * 宿主 `postGeneration` 只按 JSON 解析响应，没有 SSE 分支；而 OpenRouter `/images`
+   * 在 `stream:true` 时回 `text/event-stream` —— 开关一打开就必然「上游返回了非 JSON」。
+   * 与其放一个「一支持就坏」的控件，不如先不显示；等 SSE 聚合真做了再放回来。
+   * `buildImageRequest` 仍接受 `stream` 字段（老草稿里残留的值会被 `snapExtra` 剔除）。
+   */
+  void supportsStreaming
   return out
 }
 
@@ -907,16 +915,29 @@ export function applyExtraParams(
   body: Record<string, unknown>,
   extraJson: string,
   protectedKeys: ReadonlySet<string>,
-): { overridden: string[]; ignored: string[] } {
+  allowedKey?: (key: string) => boolean,
+): { overridden: string[]; ignored: string[]; rejected: string[] } {
   const overridden: string[] = []
   const ignored: string[] = []
-  if (extraJson.trim() === '') return { overridden, ignored }
+  const rejected: string[] = []
+  if (extraJson.trim() === '') return { overridden, ignored, rejected }
   try {
     const extra: unknown = JSON.parse(extraJson)
-    if (!isRecord(extra)) return { overridden, ignored }
+    if (!isRecord(extra)) return { overridden, ignored, rejected }
     for (const [key, value] of Object.entries(extra)) {
       if (protectedKeys.has(key)) {
         ignored.push(key)
+        continue
+      }
+      /*
+       * 2026-12-01 P2-A1：**能力表没声明的键，配置也不许发**。
+       *
+       * 旧实现里「面板键被保护」只解决了覆盖，配置独有的键照样写进 body —— 模型不声明
+       * `n`/`seed` 时，配置里的 `{"n":4}` 仍会被发出去，违背插件最核心的「key 缺失 = 不支持」。
+       * 没有能力表（custom 网关）时调用方不传 `allowedKey`，维持「用户自己写的配置照发」。
+       */
+      if (allowedKey !== undefined && !allowedKey(key)) {
+        rejected.push(key)
         continue
       }
       if (key in body) overridden.push(key)
@@ -925,7 +946,7 @@ export function applyExtraParams(
   } catch {
     // 配置写入时已校验过 JSON；这里静默跳过（生成不该因为一段额外参数崩掉）。
   }
-  return { overridden, ignored }
+  return { overridden, ignored, rejected }
 }
 
 /**
@@ -969,20 +990,19 @@ export function buildImageRequest(
     prompt: input.prompt,
   }
 
-  if (input.count > 1 || supports('n')) {
-    /*
-     * 张数只要出现在面板上就归面板：默认值 1 也是用户看得见的选择，
-     * 若配置里写 `n:4` 而面板显示 1，就会重演「选了 1 实际发 4」——
-     * 所以这里不区分「默认」与「手改」，一律保护。
-     */
-    protectedKeys.add('n')
-    if (supports('n')) {
-      const wanted = clampCount(spec('n'), input.count)
-      body.n = wanted
-      if (wanted !== input.count) dropped.push(`n（该模型只允许 ${wanted} 张）`)
-    } else if (input.count > 1) {
-      dropped.push('n')
-    }
+  /*
+   * 张数只要出现在面板上就归面板：默认值 1 也是用户看得见的选择，
+   * 若配置里写 `n:4` 而面板显示 1，就会重演「选了 1 实际发 4」——
+   * 所以这里**无条件保护**（2026-12-01 P2-A1：以前只在「模型支持 n」时保护，
+   * 模型不声明 n 时配置里的 `n:4` 会绕过能力表直接进 body）。
+   */
+  protectedKeys.add('n')
+  if (supports('n')) {
+    const wanted = clampCount(spec('n'), input.count)
+    body.n = wanted
+    if (wanted !== input.count) dropped.push(`n（该模型只允许 ${wanted} 张）`)
+  } else if (input.count > 1) {
+    dropped.push('n（该模型不声明张数，按 1 张处理）')
   }
 
   if (input.aspectRatio !== '') {
@@ -1107,10 +1127,21 @@ export function buildImageRequest(
     }
   }
 
-  // 额外参数最后合并。A 方案（2026-11-29）：面板本次提交的字段优先 —— 被保护键
-  // 跳过并记 `ignored`，其余键照写、改写已有 body 键的记 `overridden`。
-  // 旧实现无条件覆盖，默认配置里的 `background:"opaque"` 会把面板的 auto 压掉。
-  const { overridden, ignored } = applyExtraParams(body, context.extraJson, protectedKeys)
+  /*
+   * 额外参数最后合并。A 方案（2026-11-29）：面板本次提交的字段优先 —— 被保护键
+   * 跳过并记 `ignored`，其余键照写、改写已有 body 键的记 `overridden`。
+   * P2-A1（2026-12-01）：有能力表时，模型没声明的键**连配置也不发**（记 `rejected`，
+   * 折进 `dropped` 说明原因）；没有能力表（custom 网关）时不传 allow，维持照发。
+   */
+  const { overridden, ignored, rejected } = applyExtraParams(
+    body,
+    context.extraJson,
+    protectedKeys,
+    params === undefined ? undefined : (key) => supports(key),
+  )
+  for (const key of rejected) {
+    dropped.push(`${key}（该模型没有声明这个字段，配置里的值未发送）`)
+  }
 
   return { body, dropped, overridden, ignored }
 }

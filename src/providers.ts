@@ -149,7 +149,15 @@ function geminiPlan(input: GenerateInput, settings: ProviderSettings, apiKey: st
   }
 
   const generationConfig: Record<string, unknown> = { responseModalities: ['IMAGE'] }
-  if (input.count > 1) generationConfig.candidateCount = input.count
+  /*
+   * 2026-12-01 P2-A2：**不再发 `candidateCount`**。
+   *
+   * Gemini 图像模型（nano-banana 系）一次只出一个 candidate，带上这个字段大概率 400；
+   * 面板选 3 张时用户也拿不到 3 张。如实记 dropped，比「设了张数却只出一张」清楚。
+   * `responseModalities` 暂保持 `['IMAGE']`（官方示例有 `['TEXT','IMAGE']` 的写法，
+   * 但本机没有 Gemini Key，未实发验证过，不冒然改）。
+   */
+  if (input.count > 1) dropped.push(`n（Gemini 图像模型一次只出一张，本次按 1 张处理）`)
   // Gemini 没有 resolution / aspect_ratio / quality 这套参数名。
   if (input.aspectRatio !== '') dropped.push('aspect_ratio（Gemini 不支持）')
   if (input.resolution !== '') dropped.push('resolution（Gemini 不支持）')

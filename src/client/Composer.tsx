@@ -213,7 +213,7 @@ const CORE_SLOTS: Record<string, keyof ParamState> = {
  * 点了等于没点。协议没有能力表这件事本身由配置弹层如实说明，
  * 这里至少给用户一个能选的集合。
  */
-const LEGACY_FIELDS: readonly ParameterField[] = [
+export const LEGACY_FIELDS: readonly ParameterField[] = [
   {
     name: 'aspect_ratio', label: '比例', control: 'select', valueType: 'string', group: 'output',
     values: ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '4:5', '5:4', '21:9', 'auto'],

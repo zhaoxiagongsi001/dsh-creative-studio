@@ -900,6 +900,41 @@ check(
   sidebar?.options?.label?.() === '图像创作' && sidebar?.options?.label?.() === '图像创作',
 )
 
+// ---------------------------------------------------------- 配置冲突判定（2026-12-01 P2-A4/A5）
+
+const { planConfigConflicts } = clientExports
+if (typeof planConfigConflicts === 'function') {
+  const sizeField = { name: 'size', label: '尺寸', control: 'text', valueType: 'string', group: 'output', clearable: true, default: '' }
+  const qualityField = { name: 'quality', label: '质量', control: 'select', valueType: 'string', group: 'output', values: ['low', 'high'], clearable: false, default: 'low' }
+  const baseParams = { aspectRatio: '16:9', resolution: '1K', count: '1', quality: 'high' }
+
+  /*
+   * P2-A5：可留空的「尺寸」用户没填 = 没设，配置里的 2K 会作为默认生效 —— 这不是冲突。
+   * 旧判据把这种情况报成「配置不生效、面板值会原样发出」，方向正好反了。
+   */
+  const clearableEmpty = planConfigConflicts('{"size":"2K"}', [sizeField], baseParams, {})
+  check('可留空字段留空时不报配置冲突（尺寸）', clearableEmpty.length === 0, JSON.stringify(clearableEmpty))
+  const clearableFilled = planConfigConflicts('{"size":"2K"}', [sizeField], baseParams, { size: '4K' })
+  check('面板填了不同值才算冲突（尺寸）', clearableFilled.includes('尺寸'), JSON.stringify(clearableFilled))
+
+  /*
+   * P2-A4：openai / gemini / custom 的 `/models` 恒为空，面板渲染的是 LEGACY_FIELDS 四项；
+   * 判据必须用同一批字段，否则这三种协议下「配置不生效」提示永远不出现。
+   */
+  const legacyQuality = planConfigConflicts('{"quality":"low"}', [qualityField], baseParams, {})
+  check('非 openrouter 协议下质量冲突仍能报出', legacyQuality.includes('质量'), JSON.stringify(legacyQuality))
+
+  /*
+   * 接线断言：上面证明函数能用，这里证明调用点真的传了 LEGACY_FIELDS 兜底。
+   * 读源码是弱判据，但这条接线无法用纯函数表达（它在组件内部）。
+   */
+  const panelSource = readFileSync(path.join(root, 'src', 'client', 'ImageGenPanel.tsx'), 'utf8')
+  check(
+    '冲突判定接上了 LEGACY_FIELDS 兜底',
+    /conflictFields\s*=\s*visibleParameters\.length > 0 \? visibleParameters : LEGACY_FIELDS/u.test(panelSource),
+  )
+}
+
 // ---------------------------------------------------------------------- 汇总
 
 console.log()
