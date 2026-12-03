@@ -14,7 +14,8 @@
  * 用法：node scripts/host-smoke.mjs
  */
 import { createServer } from 'node:http'
-import { readFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -636,6 +637,16 @@ check(
 check('短 Key（<=6 字符）只给固定掩码，不回显', configSrc.maskKey('sk-123') === '••••', configSrc.maskKey('sk-123'))
 
 // ------------------------------------------------------------- 收尾
+//
+// `/generate` 的上限测试必须**在关服务器之前**跑（它要打真实 HTTP）。
+const overSized = await hit('POST', '/dsh-creative/generate', {
+  body: { config: {}, request: { prompt: 'x'.repeat(33 * 1024 * 1024) } },
+})
+check(
+  '生图：超过 32MB 的请求体被拒（4xx，且没有打到上游）',
+  overSized.status >= 400 && overSized.status < 500,
+  `${overSized.status} ${String(overSized.body?.code ?? '')}`,
+)
 
 await new Promise((resolve) => server.close(resolve))
 
@@ -646,6 +657,117 @@ try {
 } catch (error) {
   check('disposer 执行不抛错', false, String(error))
 }
+
+// ------------------------------------------------ 路由安全围栏（2026-12-01 批 4）
+//
+// 这是「只允许本机同源、挡住 DNS 重绑定、防跨站拿 Key」的唯一闸门，旧自检对它零覆盖
+// （只有一条「本机请求没被误拒」）。这里伪造 req 对象逐条打三条判据。
+
+const fakeReq = (over = {}) => ({
+  socket: { remoteAddress: over.address ?? '127.0.0.1' },
+  headers: {
+    host: over.host ?? '127.0.0.1:4867',
+    ...(over.origin === undefined ? {} : { origin: over.origin }),
+    ...(over.site === undefined ? {} : { 'sec-fetch-site': over.site }),
+  },
+})
+check('围栏：环回 + 同源 → 放行', mod.isLoopbackRequest(fakeReq()) === true)
+check('围栏：非环回对端 → 拒绝', mod.isLoopbackRequest(fakeReq({ address: '192.168.1.9' })) === false)
+check('围栏：Host 是外网域名（DNS 重绑定）→ 拒绝', mod.isLoopbackRequest(fakeReq({ host: 'evil.example.com' })) === false)
+check('围栏：跨站 Origin → 拒绝', mod.isLoopbackRequest(fakeReq({ origin: 'https://evil.example.com' })) === false)
+check('围栏：sec-fetch-site=cross-site → 拒绝', mod.isLoopbackRequest(fakeReq({ site: 'cross-site' })) === false)
+check('围栏：Host 头缺失 → 拒绝', mod.isLoopbackRequest({ socket: { remoteAddress: '127.0.0.1' }, headers: {} }) === false)
+
+/** 一个只吐一次的 async iterable（模拟 IncomingMessage）。 */
+const bodyReq = (payload) => ({
+  async *[Symbol.asyncIterator]() { yield Buffer.from(payload, 'utf8') },
+})
+const parsedBody = await mod.readJsonBody(bodyReq('{"a":1}'))
+check('读体：正常 JSON 解出对象', parsedBody?.a === 1, JSON.stringify(parsedBody))
+const overLimit = await mod.readJsonBody(bodyReq('{"a":1}'), 4)
+check('读体：超过 maxBytes 返回 undefined', overLimit === undefined, JSON.stringify(overLimit))
+const notJson = await mod.readJsonBody(bodyReq('not-json'))
+check('读体：非 JSON 返回 undefined', notJson === undefined, JSON.stringify(notJson))
+
+// ------------------------------------------------ 缩略图服务路径（2026-12-01 批 4）
+//
+// 旧断言「没缓存返回 undefined」在 readThumbBytes 恒返回 undefined 时**也为真**——
+// 于是把缩略图功能整个弄废也不会有任何测试变红。这里造一个真文件再删，两个方向都钉住。
+
+// 缩略图落在数据目录下（沙箱外不可写），这里临时把 home 指到系统临时目录。
+const prevHome = process.env.DSH_IMAGEGEN_HOME
+const thumbHome = await mkdtemp(path.join(tmpdir(), 'thumb-probe-'))
+process.env.DSH_IMAGEGEN_HOME = thumbHome
+try {
+  const thumbProbeId = `smoke-thumb-${Date.now()}`
+  const thumbProbePath = mod.thumbPathOf(thumbProbeId)
+  await mkdir(path.dirname(thumbProbePath), { recursive: true })
+  await writeFile(thumbProbePath, Buffer.from([0xff, 0xd8, 0xff, 0xd9]))
+  const thumbHit = await mod.readThumbBytes(thumbProbeId)
+  check('缩略图：文件存在时读得到字节', thumbHit !== undefined && thumbHit.length === 4, String(thumbHit?.length))
+  /*
+   * 注意：`readThumbBytes` 有进程内缓存（THUMB_CACHE_LIMIT 张），删掉文件后同一个 id
+   * 仍会命中缓存 —— 所以「没有缓存时返回 undefined」必须用一个**从没读过**的 id 来验。
+   * 旧断言用「随机 id」恰好满足，但配上恒 undefined 的实现也全绿，等于没测到磁盘读取。
+   */
+  const thumbMissingId = `smoke-thumb-missing-${Date.now()}`
+  const thumbMiss = await mod.readThumbBytes(thumbMissingId)
+  check('缩略图：从没见过的 id 返回 undefined（不凭空造）', thumbMiss === undefined, String(thumbMiss?.length))
+} finally {
+  if (prevHome === undefined) delete process.env.DSH_IMAGEGEN_HOME
+  else process.env.DSH_IMAGEGEN_HOME = prevHome
+  await rm(thumbHome, { recursive: true, force: true })
+}
+
+// ------------------------------------------------ 四协议请求体（2026-12-01 批 4）
+//
+// 旧自检只断言「ignored/overridden 是数组」和 gemini 的顶层键名，openai 的 body / URL /
+// auth 头全裸：把 response_format 改 url、URL 改 /images/edits、quality 改名都能全绿。
+// 这里钉住四协议各自真正会发出去的东西。
+
+const geminiPlan2 = providersSrc.planGeneration(
+  { ...baseInput, references: ['data:image/png;base64,AAAA'] },
+  planSettings('gemini', '{}'),
+  'sk-gemini',
+  undefined,
+)
+check('gemini：URL 指向 :generateContent 且带模型名', /\/models\/smoke\/model:generateContent$/u.test(geminiPlan2.url), geminiPlan2.url)
+check('gemini：鉴权走 x-goog-api-key', geminiPlan2.headers['x-goog-api-key'] === 'sk-gemini', JSON.stringify(geminiPlan2.headers))
+const geminiParts = geminiPlan2.body.contents?.[0]?.parts ?? []
+check('gemini：正文进 parts[].text', geminiParts[0]?.text === 'smoke', JSON.stringify(geminiParts[0]))
+check(
+  'gemini：参考图进 inline_data（mime + base64）',
+  geminiParts.some((part) => part.inline_data?.mime_type === 'image/png' && typeof part.inline_data?.data === 'string'),
+  JSON.stringify(geminiParts.slice(1)),
+)
+check(
+  'gemini：responseModalities 是 ["IMAGE"]',
+  JSON.stringify(geminiPlan2.body.generationConfig?.responseModalities) === '["IMAGE"]',
+  JSON.stringify(geminiPlan2.body.generationConfig),
+)
+
+const openaiPlan2 = providersSrc.planGeneration(baseInput, planSettings('openai', '{}'), 'sk-openai', undefined)
+check('openai：URL 指向 /images/generations', /\/images\/generations$/u.test(openaiPlan2.url), openaiPlan2.url)
+check(
+  'openai：鉴权走 Authorization: Bearer',
+  (openaiPlan2.headers.authorization ?? openaiPlan2.headers.Authorization) === 'Bearer sk-openai',
+  JSON.stringify(openaiPlan2.headers),
+)
+check('openai：要求 b64_json', openaiPlan2.body.response_format === 'b64_json', JSON.stringify(openaiPlan2.body.response_format))
+check(
+  'openrouter / custom：走 /images',
+  providersSrc.planGeneration(baseInput, planSettings('custom', '{}'), 'k', undefined).url.endsWith('/images'),
+)
+check(
+  'openrouter：走 /images',
+  providersSrc.planGeneration(baseInput, planSettings('openrouter', '{}'), 'k', undefined).url.endsWith('/images'),
+)
+
+// ------------------------------------------------ 生图请求体上限（2026-12-01 批 4）
+//
+// `/generate` 整条链路旧自检零覆盖（host-smoke 头注释自述不测它）。这里至少钉住
+// 「33 MB 的请求体在进上游之前就被拒」—— 若上限被去掉，这个请求会真的去调上游。
+// 注意：这段必须放在**关服务器之前**，所以写在「收尾」段开头（见文件末）。
 
 console.log()
 if (failures.length > 0) {

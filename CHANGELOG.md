@@ -1,5 +1,41 @@
 # 变更记录
 
+## 0.5.6（2026-12-01，批 4 自检补网：四张网 + 一条构建契约）
+
+> 背景：11-30 评审用 7 次注入缺陷证明「九段全绿」命中率只有 2/7 —— 把 openai 分支
+> 改错、拆掉安全围栏、让缩略图永不服务、删掉粘贴监听，九段全是绿的。本轮补上其中能补的。
+
+### 改法
+
+- **构建导出契约**：`publicNames` 里有名字在源码中不存在时**构建直接失败**（旧实现
+  `filter` 静默丢弃，产物 export 少一个名字而九段全绿）。加这条断言时当场抓出清单里
+  一条死条目 `Config`（本插件本来就没有 `export const Config`）。
+- **路由安全围栏**：导出 `isLoopbackRequest` / `readJsonBody`，host-smoke 伪造 req 逐条打
+  三条判据（对端非环回 / Host 外网域名 / 跨站 Origin / sec-fetch-site / Host 缺失 /
+  正常放行）+ 读体三条（正常 / 超 maxBytes / 非 JSON）。
+- **四协议请求体**：钉住 gemini 的 `:generateContent` URL、`x-goog-api-key`、
+  `parts[].text`、`inline_data`、`responseModalities`；openai 的 `/images/generations`、
+  `Authorization: Bearer`、`response_format: b64_json`；openrouter/custom 的 `/images`。
+  旧断言只查「ignored/overridden 是数组」，openai 的 body 可任意写错而全绿。
+- **缩略图服务**：造一个真文件断言「读得到 4 字节」，再用从未见过的 id 断言
+  「返回 undefined」。旧断言「没缓存返回 undefined」在 `readThumbBytes` 恒 undefined 时
+  也为真，等于没测到磁盘读取。
+- **`/generate` 32 MB 上限**：33 MB 请求体必须在进上游之前被拒（4xx）。
+
+### 注入验证（新断言的反证）
+
+| 注入 | 结果 |
+|---|---|
+| 去掉 `remoteAddress` 环回判据 | `围栏：非环回对端 → 拒绝` **FAIL** |
+| `readThumbBytes` 恒返回 undefined | `缩略图：文件存在时读得到字节` **FAIL** |
+| `measureSize` 改名 | **构建失败**（导出契约断言） |
+
+### 已知缺口（留待下一轮）
+
+- Ctrl+V 粘贴监听仍无法离线断言：`renderToStaticMarkup` 不跑 effect，本机也没有 jsdom。
+- `/generate` 的超时 / abort / 499 / 504 出口未覆盖 —— 需要一个可控的假上游。
+- gemini / openai 的真实上游请求仍未实发（本机无对应 Key）。
+
 ## 0.5.5（2026-12-01，批 3 反推线：八条 P2）
 
 > 来历：11-30 全量评审里反推线（上一轮漏审的整条线）的 8 条 P2。

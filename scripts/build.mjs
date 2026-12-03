@@ -539,7 +539,10 @@ function emitHostBundle(entryId) {
   // （宿主挂的路径 vs 客户端打的路径）；几个 parse*/build* 是纯函数，给
   // scripts/upstream-check.mjs 拿**真上游响应**验映射（不需要 Key、不花钱）。
   const publicNames = [
-    'name', 'inject', 'Config', 'apply', 'API',
+    // 注意：本插件没有 `export const Config`（配置走 cordis.patch.yml 的 config 段与
+    // 自建的 config-store），所以这里不列它 —— 旧清单列了，_filter 又静默丢弃，
+    // 直到 2026-12-01 加了「缺失即失败」的契约断言才暴露出来。
+    'name', 'inject', 'apply', 'API',
     'parseImageModels', 'parseCapabilities', 'priceFrom', 'normalizeQuality', 'buildImageRequest', 'measureSize',
     // 字段规格表：host-check 拿它断言「客户端结果行的中文标签覆盖了每个字段」——
     // 漏一个，界面上就会冒出一个英文键名。
@@ -620,8 +623,27 @@ function emitHostBundle(entryId) {
     'thumbPathOf', 'readThumbBytes', 'backfillThumbs', 'THUMB_WIDTH',
     // 界面版本号：rules-check 断言它与 package.json 一致（防止「界面说 vX、产物是 vY」）。
     'PLUGIN_VERSION',
+    // 路由安全围栏（2026-12-01 批 4）：这是「只允许本机同源、挡住 DNS 重绑定、防跨站拿 Key」
+    // 的唯一闸门，而旧自检对它零覆盖（host-smoke 只断言「本机请求没被误拒」）。
+    // 导出后 host-smoke 可以伪造 req 对象逐条打三条判据，不必起真浏览器。
+    'isLoopbackRequest', 'readJsonBody',
   ]
-  const present = publicNames.filter(name => exported.has(name))
+  /*
+   * 2026-12-01 批 4：导出清单**不再静默丢弃**。
+   *
+   * 旧实现 `publicNames.filter(name => exported.has(name))` 只是把源码里消失的名字
+   * 从导出里抹掉，构建照常成功 —— 例如 `measureSize` 改名后，产物 export 里直接没有它，
+   * 而九段自检全绿（host-check 只查 name/inject/apply 三个词）。任何一次「改名/搬家」
+   * 都可能让宿主半边丢导出，唯一发现途径是运行时 TypeError。
+   */
+  const missing = publicNames.filter(name => !exported.has(name))
+  if (missing.length > 0) {
+    throw new Error(
+      `构建导出契约被破坏：这些名字在源码里不存在或未导出 —— ${missing.join(', ')}\n`
+      + '（若是改名，请同步更新 scripts/build.mjs 的 publicNames 与调用方）',
+    )
+  }
+  const present = publicNames
 
   return [
     ...renderExternalImports(externalImports),
