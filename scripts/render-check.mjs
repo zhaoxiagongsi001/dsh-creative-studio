@@ -935,6 +935,25 @@ if (typeof planConfigConflicts === 'function') {
   )
 }
 
+// ---------------------------------------------------------- 参数快照判定（2026-12-01 P2-R4）
+
+const { optionsEquivalent } = clientExports
+if (typeof optionsEquivalent === 'function') {
+  /*
+   * 结果与参数绑定：改了参数却不重反推时，界面要能说「正文是上一次的」。
+   * 比较必须容忍顺序差异（锁的勾选顺序、卡片的勾选顺序都不该算改动），
+   * 但方言/锁定维度这种真的会改提示词的东西必须算不同。
+   */
+  const base = {
+    person: 'A2', clothing: 'B1', pose: 'C1', redraw: 'D2', lockStrength: 'medium',
+    nsfw: '', dialect: 'gpt', locks: ['构图', '光线'], cards: [],
+  }
+  check('参数等价：同值（锁的勾选顺序不同也算同）', optionsEquivalent({ ...base, locks: ['光线', '构图'] }, base) === true)
+  check('参数等价：改方言算不同', optionsEquivalent({ ...base, dialect: 'gemini' }, base) === false)
+  check('参数等价：旧存档没有快照时按等价处理', optionsEquivalent(undefined, base) === true)
+  check('参数等价：撤下一个锁定维度算不同', optionsEquivalent({ ...base, locks: ['构图'] }, base) === false)
+}
+
 // ---------------------------------------------------------------------- 汇总
 
 console.log()

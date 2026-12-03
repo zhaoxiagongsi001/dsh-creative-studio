@@ -127,6 +127,8 @@ export interface ReverseSnapshotResult {
   warnings: string[]
   /** 参考图角色标签（用这段去生图时给槽位打标签）；旧存档没有就是 []。 */
   referenceSlots?: ReferenceSlotPlan[]
+  /** 这次结果用的参数快照（2026-12-01 P2-R4）；旧存档没有就是 undefined。 */
+  options?: ReverseOptions
 }
 
 /** 源图尺寸（画幅标签也一起存，省一次测量）。 */
@@ -379,6 +381,8 @@ function coerceResult(raw: unknown): ReverseSnapshotResult | null {
     elapsedMs: intOf(source.elapsedMs, 3_600_000),
     warnings: textsOf(source.warnings, MAX_SNAPSHOT_WARNINGS, 300),
     referenceSlots: coerceSnapshotReferenceSlots(source.referenceSlots),
+    // 旧存档没有这份快照 → 保持 undefined（界面据此不做「参数已改」判定）。
+    ...(source.options === undefined ? {} : { options: coerceReverseOptions(source.options) }),
   }
 }
 

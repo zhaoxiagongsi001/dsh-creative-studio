@@ -116,3 +116,33 @@ export function visibleSuggestedCards<T extends { name: string }>(
   const picked = new Set(selected.map((item) => item.name))
   return cards.filter((card, index) => index < preview || picked.has(card.name))
 }
+
+/**
+ * 两份反推参数是否等价（2026-12-01 P2-R4）。
+ *
+ * 界面上的参数带是「当前的」，而提示词正文是「上一次反推时用的」；用户改完参数不重跑，
+ * 屏幕上就同时挂着两套口径，没有任何标记。旧实现连「方言」标签都按当前 options 渲染，
+ * 于是会出现「上面写 Gemini 写法、正文其实是 GPT 生成的」。
+ *
+ * 只比会进提示词的字段；`locks` 与 `cards` 先排序再比（勾选顺序不该算差异）。
+ * @param used - 结果里存的参数快照（旧存档为 undefined = 无法判定，按等价处理）。
+ * @param current - 当前面板参数。
+ * @returns 是否等价。
+ */
+export function optionsEquivalent(used: ReverseOptions | undefined, current: ReverseOptions): boolean {
+  if (used === undefined) return true
+  const norm = (options: ReverseOptions): string => JSON.stringify({
+    person: options.person ?? '',
+    clothing: options.clothing ?? '',
+    pose: options.pose ?? '',
+    redraw: options.redraw ?? '',
+    lockStrength: options.lockStrength ?? '',
+    nsfw: options.nsfw ?? '',
+    dialect: options.dialect ?? '',
+    clothingText: (options.clothingText ?? '').trim(),
+    poseText: (options.poseText ?? '').trim(),
+    locks: [...(options.locks ?? [])].sort(),
+    cards: (options.cards ?? []).map((card) => card.name).sort(),
+  })
+  return norm(used) === norm(current)
+}

@@ -1010,6 +1010,22 @@ export function clothingIssue(text: string): string | undefined {
 }
 
 /**
+ * 校验 C3 自填姿态（2026-12-01 P2-R1）。
+ *
+ * 与 B3 的差别：姿态没有「至少提到两类关键词」这种要求（一句「重心落左脚、双臂自然垂落」
+ * 就是合格的），只要求非空且不至于短到无法执行。旧实现完全不校验，空着也能反推，
+ * 宿主拿到空串后静默回落成「按原图姿态」—— 用户以为设了，实际没设。
+ * @param text - 用户填的姿态描述。
+ * @returns 不通过时返回给用户看的一句话；通过返回 undefined。
+ */
+export function poseIssue(text: string): string | undefined {
+  const value = text.trim()
+  if (value === '') return 'C3 需要填写姿态描述'
+  if (value.length < 8) return '太短了，至少 8 个字'
+  return undefined
+}
+
+/**
  * 各档位的依赖 / 互斥是否满足（给界面与断言用）。
  *
  * 声明里只认三种写法：`person=A2`（等值）、`person!=none`（不等）、

@@ -52,6 +52,13 @@ export type RunState =
       warnings: string[]
       /** 参考图角色标签（提示词要求贴几张、各是什么角色）；用这段去生图时交给生图面板。 */
       referenceSlots: ReferenceSlotPlan[]
+      /**
+       * 这次结果**用的参数快照**（2026-12-01 P2-R4）。
+       *
+       * 界面上的参数带是「当前的」，而正文是「上一次的」；改了参数却不重反推时，
+       * 没有任何标记会告诉用户两者已经对不上。旧存档没有这个字段 → undefined。
+       */
+      options?: ReverseOptions
     }
   | { kind: 'error'; title: string; detail?: string; hint?: string }
   /** 上次跑了一半被中断（刷新、关窗、浏览器退出）。 */
@@ -92,6 +99,7 @@ function runFromResult(result: ReverseSnapshotResult): RunState {
     elapsedMs: result.elapsedMs,
     warnings: result.warnings,
     referenceSlots: result.referenceSlots ?? [],
+    ...result.options === undefined ? {} : { options: result.options },
   }
 }
 
@@ -107,6 +115,7 @@ function snapshotOf(run: Extract<RunState, { kind: 'done' }>): ReverseSnapshotRe
     elapsedMs: run.elapsedMs,
     warnings: run.warnings,
     referenceSlots: run.referenceSlots,
+    ...run.options === undefined ? {} : { options: run.options },
   }
 }
 
@@ -175,12 +184,21 @@ export function startReverse(images: ReverseImages, options: ReverseOptions): vo
   inflight = controller
   emit({ kind: 'running', startedAt })
   // 先落盘：页面若在跑的过程中被刷新，下一次挂载才知道「上次没跑完」。
-  patchReverseSnapshot({ inflight: { startedAt }, result: null, error: null })
+  // 2026-12-01 P2-R5：**不清 `result`** —— 超时/取消/失败之后上一条可用提示词还要能找回来
+  // （旧实现一开跑就把它清成 null，用户白等 100 秒换回一个错误，上一份结果永远没了）。
+  patchReverseSnapshot({ inflight: { startedAt }, error: null })
 
   void (async () => {
     try {
       const result = await backend.reverse(images, options, controller.signal)
-      if (controller.signal.aborted) return
+      /**
+       * 成功就是成功 —— **不再因为 `signal.aborted` 丢掉结果**（2026-12-01 P2-R8）。
+       *
+       * 与生图执行体同一条教训：用户点取消的同时上游刚好返回（`fetch` 已 resolve、
+       * abort 稍后生效），旧写法直接 return 且不 emit，`finally` 又清了 inflight ——
+       * 界面永远停在 running，点取消也无效，只能换图解锁。真取消会让 `fetch` reject，
+       * 走下面的 abort 分支，不会到这里。
+       */
       const text = result.text ?? ''
       if (result.ok && text !== '') {
         const run: Extract<RunState, { kind: 'done' }> = {
@@ -200,6 +218,8 @@ export function startReverse(images: ReverseImages, options: ReverseOptions): vo
             label: slot.label,
             needFullBody: slot.needFullBody,
           })),
+          // 结果与参数绑定：界面据此判断「参数改过、这份结果是旧的」（P2-R4）。
+          options,
         }
         /**
          * 这里**不再有**「卡片推荐」相关字段（2026-11-22 两次改动合流）。
@@ -233,7 +253,12 @@ export function startReverse(images: ReverseImages, options: ReverseOptions): vo
       patchReverseSnapshot({ inflight: null, error: failure })
     } catch (error) {
       if (controller.signal.aborted) {
-        // 用户主动取消：回到空态，存档里连中断标记都不留（这是明确的操作，不是意外）。
+        /*
+         * 用户主动取消：回到空态，存档里连中断标记都不留（这是明确的操作，不是意外）。
+         * 归属守卫同 `generate-runner`：`cancelReverse` 已先把 inflight 清空；若用户
+         * 紧接着点了新的一次，这里的 idle 会把新一轮的 running 擦掉。
+         */
+        if (inflight !== controller) return
         emit({ kind: 'idle' })
         patchReverseSnapshot({ inflight: null })
         return
@@ -263,9 +288,20 @@ export function startReverse(images: ReverseImages, options: ReverseOptions): vo
   })()
 }
 
-/** 取消在飞反推（只有这里会 abort）。 */
+/**
+ * 取消在飞反推（只有这里会 abort）。
+ *
+ * 与 `cancelGenerate` 同构（2026-12-01 P2-R8）：先把状态切回空态、清存档再 abort。
+ * 旧实现只 `abort()`，在「响应体已收全、promise 即将 resolve」那个窗口里会留下
+ * 一个永远转圈的 running —— 用户点取消没有可见反馈，只能换图解锁。
+ */
 export function cancelReverse(): void {
-  inflight?.abort()
+  const controller = inflight
+  inflight = undefined
+  if (current.kind === 'running') emit({ kind: 'idle' })
+  // 取消是明确操作，不是意外中断：存档里连 inflight 都不留。
+  patchReverseSnapshot({ inflight: null })
+  controller?.abort()
 }
 
 /**

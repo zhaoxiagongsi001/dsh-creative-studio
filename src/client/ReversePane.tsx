@@ -33,9 +33,9 @@ import {
 } from '../reverse/persist.ts'
 import type { ActiveModelResult, Backend, ReferenceSlotPlan, ReverseCard, ReverseCardGroup, ReverseOptions, ReverseSkillStatus } from './types.ts'
 import { PARAM_NOTE_GROUPS, activeNotes, type ActiveNote, type ParamNoteGroupId } from '../shared/param-notes.ts'
-import { clothingIssue, poseSelectable, optionsOf, defaultOf, personOf, clothingOf, poseOf, redrawOf, lockStrengthOf, nsfwOf, dialectOf } from '../reverse/spec.ts'
+import { clothingIssue, poseIssue, poseSelectable, optionsOf, defaultOf, personOf, clothingOf, poseOf, redrawOf, lockStrengthOf, nsfwOf, dialectOf } from '../reverse/spec.ts'
 import { buildDelta, referenceHintText } from '../reverse/delta.ts'
-import { advancedSummary, CARD_PREVIEW, visibleSuggestedCards } from './reverse-ui.ts'
+import { advancedSummary, CARD_PREVIEW, optionsEquivalent, visibleSuggestedCards } from './reverse-ui.ts'
 
 /** 后端单例（整个面板共用一份，避免每次渲染重建）。 */
 const backend: Backend = createHttpBackend()
@@ -452,10 +452,24 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
     })
   }, [])
 
+  /**
+   * 反推能接受的图片类型（2026-12-01 P2-R3）。
+   *
+   * 与宿主 `decodeDataUrl` 的白名单保持一致：以前 accept 写成 `image/*`，SVG / BMP /
+   * AVIF 这类「小于 1536 就不会被 canvas 转码」的格式会原样上送，被宿主拒掉，
+   * 而界面给的建议是「换一张更小的图（长边 ≤ 2048）」—— 方向完全指错。
+   */
+  const REVERSE_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
+
   /** 选图：读 → 缩 → 记尺寸。 */
   const acceptFile = useCallback(async (file: File) => {
-    if (!file.type.startsWith('image/')) {
-      flash('err', '只支持图片文件')
+    // `file.type` 为空（部分系统/剪贴板来源）时交给宿主白名单兜底，不在这里误杀。
+    if (file.type !== '' && !REVERSE_IMAGE_TYPES.has(file.type)) {
+      flash('err', '只支持 PNG / JPEG / WebP / GIF；SVG、BMP、AVIF 请先另存为 PNG 再拖进来')
+      return
+    }
+    if (file.type === '' && !/\.(png|jpe?g|webp|gif)$/iu.test(file.name)) {
+      flash('err', '只支持 PNG / JPEG / WebP / GIF；SVG、BMP、AVIF 请先另存为 PNG 再拖进来')
       return
     }
     try {
@@ -498,8 +512,15 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
    * 反推前置条件：有图 + 不在跑 + **拿得到当前聊天模型**。
    * 第三个条件是 2026-11-07 加的：以前读不到模型会静默回落到硬编码模型，
    * 现在宿主如实回 no-active-model，界面在反推前就禁用，不让用户白等。
+   *
+   * 2026-12-01 P2-R1：再加两条 —— B3「自填服装」/ C3「自填姿态」没填或填得不够时
+   * **直接禁用反推**。旧实现只在按钮行尾渲染红字，`canReverse` 不看它，
+   * 点下去会生成一份含「需补充…」占位符（B3）或静默回落「按原图」（C3）的提示词。
    */
+  const clothingProblem = options.clothing === 'B3' ? clothingIssue(options.clothingText ?? '') : undefined
+  const poseProblem = options.pose === 'C3' && poseSelectable(options) ? poseIssue(options.poseText ?? '') : undefined
   const canReverse = image !== '' && run.kind !== 'running' && activeModel?.ok === true
+    && clothingProblem === undefined && poseProblem === undefined
 
   /**
    * 反推。
@@ -683,9 +704,6 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
    */
   /** 姿态档只在 A2 可选（判断在 `spec.ts`，界面不手写依赖）。 */
   const poseAvailable = poseSelectable(options)
-  /** B3 自填的问题提示（通过时为 undefined）。 */
-  const clothingProblem = options.clothing === 'B3' ? clothingIssue(options.clothingText ?? '') : undefined
-
   /**
    * 「已选 N」= 勾了几项，不是「偏离默认几项」。
    *
@@ -720,7 +738,13 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
           <span className={styles.hint}>拖入 / Ctrl+V / 点击</span>
         </div>
 
-        <div className={styles.imgZone}>
+        {/* 2026-12-01 P2-R2：拖入处理提到整个区域上 —— 旧实现只挂在「空态那个按钮」上，
+            已经有图时再拖一张，浏览器会把图片打开、面板直接切走。 */}
+        <div
+          className={styles.imgZone}
+          onDragOver={(event) => { event.preventDefault() }}
+          onDrop={onDrop}
+        >
           {image === '' ? (
             <button
               type="button"
@@ -770,7 +794,7 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
         <input
           id="studio-reverse-file"
           type="file"
-          accept="image/*"
+          accept="image/png,image/jpeg,image/webp,image/gif"
           style={{ display: 'none' }}
           onChange={(event) => {
             const file = event.target.files?.[0]
@@ -966,6 +990,8 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
                 value={options.poseText ?? ''}
                 onChange={(event) => setOpt('poseText', event.target.value)}
               />
+              {/* 2026-12-01 P2-R1：空着/太短时给红字并禁用反推，不再静默回落「按原图姿态」。 */}
+              {poseProblem !== undefined && <span className={styles.warnText}>{poseProblem}</span>}
             </div>
           )}
 
@@ -1141,12 +1167,28 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
           <span className={styles.label}>提示词</span>
           {run.kind === 'done' && (
             <span className={styles.hintText}>
-              {DIALECTS.find((item) => item.id === dialectOf(options))?.label} 写法
+              {/* 2026-12-01 P2-R4：标签按**结果用的方言**，不是当前参数带。 */}
+              {DIALECTS.find((item) => item.id === dialectOf(run.options ?? options))?.label} 写法
+            </span>
+          )}
+          {run.kind === 'done' && !optionsEquivalent(run.options, options) && (
+            <span className={styles.staleTag} title="改完参数要点「重反推」，正文才会按新参数重写">
+              参数已改，正文是上一次的
             </span>
           )}
           <span style={{ marginLeft: 'auto' }} />
           {run.kind === 'done' && (
-            <button type="button" className={styles.mini} onClick={() => void reverse()}>⟳ 重反推</button>
+            <button
+              type="button"
+              className={styles.mini}
+              /* 2026-12-01 P2-R5：与主按钮同一条判据 —— 模型不可用/B3C3 未填时别让它可点
+                 （一点就会清掉上次结果再失败一次）。 */
+              disabled={!canReverse}
+              title={canReverse ? '按当前参数重新反推' : '当前条件不满足，无法重反推'}
+              onClick={() => void reverse()}
+            >
+              ⟳ 重反推
+            </button>
           )}
         </div>
 

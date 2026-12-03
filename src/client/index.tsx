@@ -106,4 +106,4 @@ export { Composer } from './Composer.tsx'
 export { HistoryFacts, HistoryStrip, ResultStage } from './ResultStage.tsx'
 export { createHttpBackend, ROUTES } from './api.ts'
 /** 单独导出给 `scripts/render-check.mjs`：断言「建议」行的折叠/展开是纯算术，不靠人点。 */
-export { CARD_PREVIEW, visibleSuggestedCards } from './reverse-ui.ts'
+export { CARD_PREVIEW, optionsEquivalent, visibleSuggestedCards } from './reverse-ui.ts'

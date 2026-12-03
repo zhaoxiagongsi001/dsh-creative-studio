@@ -781,6 +781,21 @@ body[data-ds-dark-theme] .bandTop .cnt { color: var(--dsw-static-deepseek-300); 
 .hintText { font-size: 11.5px; color: var(--dsw-alias-label-secondary); }
 .warnText { font-size: 11.5px; color: var(--dsw-alias-state-error-primary); }
 
+/*
+ * 「参数已改，正文是上一次的」（2026-12-01 P2-R4）。
+ *
+ * 用深一点的橙（#8b5721，白底 6.03:1）而不是错误红：这不是故障，是提醒。
+ * 与「参数影响」里那条已整改的警示语气一致。
+ */
+.staleTag {
+  font-size: 11.5px;
+  padding: 1px 6px;
+  border-radius: 8px;
+  color: #8b5721;
+  background: #fdf3e6;
+  border: 1px solid #f3d7b3;
+}
+
 /* 单行 / 多行文本输入（B3 服装、C3 姿态、追加要求共用） */
 .textInput {
   flex: 1;

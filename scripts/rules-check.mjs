@@ -786,6 +786,29 @@ contains(withSkill.text, '模板标记-TEMPLATE', '技能：references/prompt-te
 contains(withSkill.text, '后加文件标记-ADDED', '技能：references 里新增的文件自动生效（不写死文件名）')
 lacks(withSkill.text, '流程标记-WORKFLOW', '技能：默认裁掉「工作流程」一节')
 lacks(withSkill.text, 'agent_created', '技能：frontmatter 被剥掉（省 282 字符）')
+
+/*
+ * 技能正文上限（2026-12-01 P2-R7）：单文件超 256 KB、总量超 512 KB 都要截断并标
+ * `truncated`，而不是把几万字符原样拼进 system（旧实现只 warn 一句，需求 FR-5 要求超预算失败）。
+ */
+const hugeDir = await mkdtemp(path.join(tmpdir(), 'skill-huge-'))
+await writeFile(path.join(hugeDir, 'SKILL.md'), 'x'.repeat(300 * 1024), 'utf8')
+const hugeFiles = await mod.readSkillFiles(hugeDir)
+check(
+  '超大 SKILL.md 被截断并标记 truncated',
+  hugeFiles.length === 1 && hugeFiles[0].truncated === true,
+  JSON.stringify({ bytes: hugeFiles[0]?.bytes, truncated: hugeFiles[0]?.truncated }),
+)
+check('截断后不超过单文件上限太多', (hugeFiles[0]?.bytes ?? 0) <= 260 * 1024, String(hugeFiles[0]?.bytes))
+await rm(hugeDir, { recursive: true, force: true })
+
+/*
+ * C3 姿态自填校验（2026-12-01 P2-R1）：空着/太短时界面要禁用反推 ——
+ * 旧实现完全不校验，宿主拿到空串会静默回落「按原图姿态」。
+ */
+check('C3 空描述不通过', mod.poseIssue('') !== undefined, String(mod.poseIssue('')))
+check('C3 太短不通过', mod.poseIssue('抬腿') !== undefined, String(mod.poseIssue('抬腿')))
+check('C3 合格描述通过', mod.poseIssue('重心落左脚，躯干侧 45°，双臂自然垂落，看向镜头') === undefined, String(mod.poseIssue('重心落左脚，躯干侧 45°，双臂自然垂落，看向镜头')))
 contains(withSkill.text, mod.SKILL_PREAMBLE, 'L4：固定前置声明逐字出现')
 check('技能状态：ready 且列出 4 个文件', (await mod.skillStatus()).files.length === 4, JSON.stringify((await mod.skillStatus()).files.map((f) => f.name)))
 

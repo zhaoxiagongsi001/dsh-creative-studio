@@ -568,6 +568,12 @@ function emitHostBundle(entryId) {
     // 临时目录里造技能、断言「SKILL.md + references/*.md 全被读进来、技能缺失不抛错」，
     // 所以 buildSystem / skillStatus / 测试用目录覆盖都得出到产物里。
     'buildSystem', 'skillStatus', 'setSkillDirOverrideForTests',
+    // 技能正文读取与截断上限（2026-12-01 P2-R7）：rules-check 在临时目录里造大技能，
+    // 断言「超过单文件/总量上限会被截断并标 truncated」，而不是把几万字符原样塞进 system。
+    'readSkillFiles',
+    // 参数自填校验（2026-12-01 P2-R1）：C3 姿态描述空着/太短时界面要禁用反推，
+    // rules-check 直接断言这条纯函数，不必起浏览器点一遍。
+    'poseIssue',
     // 反推状态的本地持久化（localStorage）收敛函数与键名：给 persist-check 断言
     // 「手改过 / 旧版本写脏 / 超大的存档一律被收敛成能用的值」，以及键名不许悄悄改
     // —— 改键名等于所有老存档作废，必须是一条会引起注意的改动。

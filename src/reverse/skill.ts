@@ -47,6 +47,8 @@ export interface SkillFile {
   text: string
   /** 字节数。 */
   bytes: number
+  /** 超过单文件/总量上限被截断过（2026-12-01 P2-R7）。 */
+  truncated?: boolean
 }
 
 /** 技能状态（health 与面板角标共用；永不抛错）。 */
@@ -101,6 +103,19 @@ function skillsRoot(): string {
   return path.join(home, 'skills')
 }
 
+/**
+ * 技能正文的体量上限（2026-12-01 P2-R7）。
+ *
+ * 旧实现把 `SKILL.md` + 所有 `references/*.md` **全文**拼进 system，没有上限；超预算
+ * 只在宿主日志里 warn 一句，而需求 FR-5 写的是「超预算不是警告，是失败」。
+ * 技能升级膨胀、或 `reverseSkillDir` 指到一个大目录时，system 能涨到几万字符 ——
+ * 结果是上游 400 / 成本上升，界面只显示「反推失败」。
+ */
+const MAX_SKILL_FILE_BYTES = 256 * 1024
+
+/** 一次反推最多拼进来的技能正文总量。 */
+const MAX_SKILL_TOTAL_BYTES = 512 * 1024
+
 /** 读一段文本，读不到就返回空串（技能缺失不该让路由 500）。 */
 async function readTextSafe(file: string): Promise<string> {
   try {
@@ -108,6 +123,17 @@ async function readTextSafe(file: string): Promise<string> {
   } catch {
     return ''
   }
+}
+
+/**
+ * 超限就截断（按字符，字符数恒 ≤ 字节数，不会把多字节字符切坏）。
+ * @param text - 原文。
+ * @param limit - 字节上限（这里按字符近似，偏保守）。
+ * @returns 截断后的文本与是否动过刀。
+ */
+function capText(text: string, limit: number): { text: string; truncated: boolean } {
+  if (Buffer.byteLength(text, 'utf8') <= limit) return { text, truncated: false }
+  return { text: `${text.slice(0, limit)}\n\n（已截断：原文超过 ${limit} 字节上限）`, truncated: true }
 }
 
 /** 解析技能目录（每次反推都重新解析 —— 改配置无需重启）。 */
@@ -138,8 +164,23 @@ export async function resolveSkillDir(): Promise<SkillResolution> {
  */
 export async function readSkillFiles(dir: string): Promise<SkillFile[]> {
   const files: SkillFile[] = []
+  let total = 0
+  /** 按总量上限收一段：单文件先截断，再把这份的总量控制住。 */
+  const push = (name: string, raw: string): void => {
+    const capped = capText(raw, MAX_SKILL_FILE_BYTES)
+    const remaining = MAX_SKILL_TOTAL_BYTES - total
+    if (remaining <= 0) return
+    const final = Buffer.byteLength(capped.text, 'utf8') > remaining
+      ? capText(capped.text, remaining)
+      : capped
+    const bytes = Buffer.byteLength(final.text, 'utf8')
+    if (bytes === 0) return
+    total += bytes
+    files.push({ name, text: final.text, bytes, ...final.truncated ? { truncated: true } : {} })
+  }
+
   const skill = await readTextSafe(path.join(dir, 'SKILL.md'))
-  if (skill !== '') files.push({ name: 'SKILL.md', text: skill, bytes: Buffer.byteLength(skill, 'utf8') })
+  if (skill !== '') push('SKILL.md', skill)
 
   let names: string[] = []
   try {
@@ -152,7 +193,7 @@ export async function readSkillFiles(dir: string): Promise<SkillFile[]> {
   for (const name of names) {
     const text = await readTextSafe(path.join(dir, 'references', name))
     if (text === '') continue
-    files.push({ name: `references/${name}`, text, bytes: Buffer.byteLength(text, 'utf8') })
+    push(`references/${name}`, text)
   }
   return files
 }
