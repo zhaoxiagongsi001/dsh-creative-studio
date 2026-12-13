@@ -1,7 +1,7 @@
 /**
  * 出图落盘与历史索引（阶段 4）。
  *
- * 目录：`~/.dsh/dsh-creative-panel/out/`（图片）+ `index.json`（索引，最新在前）。
+ * 目录：`~/.dsh/dsh-imagegen-panel/out/`（图片）+ `index.json`（索引，最新在前）。
  *
  * 两个刻意的决定：
  *  1. **索引与文件分开放**：图片是二进制大块，索引是每次列表都要读的小 JSON。

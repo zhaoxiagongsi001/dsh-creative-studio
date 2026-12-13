@@ -1,7 +1,7 @@
 /**
  * 宿主侧配置存储（阶段 3）。
  *
- * 位置：`<用户主目录>/.dsh/dsh-creative-panel/config.json`
+ * 位置：`<用户主目录>/.dsh/dsh-imagegen-panel/config.json`
  *
  * 为什么**不**用 `.dsh/dsh-creative/`：那个目录已经被内置 `dsh-image-gen` 插件占用
  * （`templates/` + `template-images/`，约 1.6 GB）。把我们的 `config.json` 混进去，

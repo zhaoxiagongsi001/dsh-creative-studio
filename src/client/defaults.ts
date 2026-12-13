@@ -1,7 +1,7 @@
 /**
  * 客户端首帧兜底配置。
  *
- * **宿主才是权威** —— 真配置在 `~/.dsh/dsh-creative-panel/config.json`，由
+ * **宿主才是权威** —— 真配置在 `~/.dsh/dsh-imagegen-panel/config.json`，由
  * `src/config-store.ts` 读写。这一份只解决一件事：面板挂载后到宿主配置回来之间
  * 有几十毫秒，没有它页头会闪一下「模型 未选择」，版式会跳。
  *

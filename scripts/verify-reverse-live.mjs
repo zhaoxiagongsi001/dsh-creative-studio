@@ -9,8 +9,14 @@
  * 为什么不用离线自检代替：`attachments.saveImages` / `llm.stream` / 多模态 ImageBlock
  * 只有真宿主里才有；而「宿主是否加载了新构建」更是只有真机能回答。
  *
- * 用法：node scripts/verify-reverse-live.mjs [port]
- *   端口默认 4057（当前 DSH 的 Web GUI 端口，路由挂在同一个 webServer 上）。
+ * 用法：node scripts/verify-reverse-live.mjs [port] [--cookie="a=b; c=d"]
+ *   端口默认 14249，也可以用环境变量 `DSH_WEB_PORT` 给；首次位置参数才是端口
+ *   （`--cookie=...` 不会被当成端口）。
+ *   **鉴权（0.3.0 起）**：DSH 的 Web 服务要求浏览器同款 Cookie，裸 POST 会吃 401。
+ *   Cookie 可以用 `--cookie=` 传，也可以放环境变量 `DSH_WEB_COOKIE`。取法：DSH 窗口内
+ *   DevTools（Ctrl+Shift+I）→ Application → Cookies → 复制本站点的 `name=value; ...` 串。
+ *   脚本先用 `/dsh-creative/health` 探一次鉴权（不花钱），401 就报办法直接退出，
+ *   不会白烧两次模型调用。
  * 输入图：`probe/A-baseline.png`（真实人像）。
  * 费用：两次聊天模型调用（反推是文本输出，不产生生图费用）。
  */
@@ -19,8 +25,38 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
-const port = process.argv[2] ?? '4057'
+const args = process.argv.slice(2)
+/** 位置参数是端口；`--cookie=...` 这类开关不算（否则会拼出 `127.0.0.1:--cookie=…`）。 */
+const port = args.find((item) => !item.startsWith('--')) ?? process.env.DSH_WEB_PORT ?? '14249'
 const base = `http://127.0.0.1:${port}`
+
+/** 浏览器同款 Cookie：`--cookie=` 优先，其次环境变量（0.3.0 起 Web 服务要求鉴权）。 */
+const cookie = (() => {
+  const flag = process.argv.slice(2).find((item) => item.startsWith('--cookie='))
+  const fromFlag = flag === undefined ? '' : flag.slice('--cookie='.length)
+  return (fromFlag || process.env.DSH_WEB_COOKIE || '').trim()
+})()
+
+/** 带鉴权的请求头。没有 Cookie 时保持原样（老版本 DSH 不需要）。 */
+function headersOf(extra = {}) {
+  return cookie === '' ? extra : { ...extra, cookie }
+}
+
+// 鉴权探测：先打一次 health（不产生模型调用）。401 就把办法讲清楚，别等两次反推都失败。
+const probe = await fetch(`${base}/dsh-creative/health`, { headers: headersOf() }).catch(() => undefined)
+if (probe === undefined) {
+  console.error(`\n[dsh-creative] 连不上 ${base}：DSH 没在跑，或者端口不是 ${port}。`)
+  console.error('端口以 DSH 启动地址为准，显式传进来：node scripts/verify-reverse-live.mjs <port>')
+  process.exit(1)
+}
+if (probe.status === 401) {
+  console.error(`\n[dsh-creative] ${base} 要求鉴权（HTTP 401）：脚本没有浏览器的登录态。`)
+  console.error('取 Cookie 后在同一个终端重跑：')
+  console.error('  DevTools（Ctrl+Shift+I）→ Application → Cookies → 复制本站点 name=value; ... 串')
+  console.error('  DSH_WEB_COOKIE="a=b; c=d" node scripts/verify-reverse-live.mjs 14249')
+  console.error('  或 node scripts/verify-reverse-live.mjs 14249 --cookie="a=b; c=d"')
+  process.exit(1)
+}
 const png = await readFile(path.join(root, 'probe', 'A-baseline.png'))
 const imageDataUrl = `data:image/png;base64,${png.toString('base64')}`
 
@@ -35,7 +71,7 @@ async function reverse(options) {
   const startedAt = Date.now()
   const response = await fetch(`${base}/dsh-creative/reverse`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: headersOf({ 'content-type': 'application/json' }),
     body: JSON.stringify({ images: { source: imageDataUrl }, options }),
   })
   const body = await response.json().catch(() => ({}))

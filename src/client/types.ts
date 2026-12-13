@@ -70,7 +70,7 @@ export interface ParameterField {
   hint: string
 }
 
-/** 面板配置。对应宿主 `~/.dsh/dsh-creative-panel/config.json` 的**可下发部分**。 */
+/** 面板配置。对应宿主 `~/.dsh/dsh-imagegen-panel/config.json` 的**可下发部分**。 */
 export interface PanelConfig {
   protocol: Protocol
   /** 各协议基础地址。OpenRouter 默认 https://openrouter.ai/api/v1 */
@@ -198,7 +198,7 @@ export interface GeneratedImage {
   aspectRatio: string
   resolution: string
   createdAt: number
-  /** 落盘在宿主数据目录里的完整路径（`~/.dsh/dsh-creative-panel/out/…`） */
+  /** 落盘在宿主数据目录里的完整路径（`~/.dsh/dsh-imagegen-panel/out/…`） */
   savedPath?: string
   /**
    * **自动另存到工作区目录**后的完整路径（配置了「自动保存目录」时才有）。

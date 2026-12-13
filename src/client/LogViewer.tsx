@@ -14,7 +14,7 @@
  * 两个刻意的设计：
  *  1. **最新在最上面**。排查时看的是刚才那一次，不该让人先滚到底。
  *  2. **文件路径也显示出来**。抽屉只覆盖进程内最近 400 条；要翻更早的，路径就在
- *     标题下面，复制走即可 —— 日志同时落盘在 `~/.dsh/dsh-creative-panel/logs/`。
+ *     标题下面，复制走即可 —— 日志同时落盘在 `~/.dsh/dsh-imagegen-panel/logs/`。
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { apiPath } from './api.ts'

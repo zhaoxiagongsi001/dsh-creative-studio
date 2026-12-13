@@ -22,7 +22,7 @@
  * | `/dsh-creative/draft`       | PUT | 收草稿 → 宽松收敛 → 原子落盘 → 回落盘后的草稿 |
  * | `/dsh-creative/import`      | POST | **外部插件**把「提示词 + 参考图 + 参数」递进面板（单独放宽到 28 MB） |
  *
- * 存储：`~/.dsh/dsh-creative-panel/`（`config.json` + `index.json` + `draft.json` + `out/` + `logs/`）。
+ * 存储：`~/.dsh/dsh-imagegen-panel/`（`config.json` + `index.json` + `draft.json` + `out/` + `logs/`）。
  *
  * 失败策略：**apply 绝不抛错**。插件从 apply 抛出会让 cordis fiber 进 FAILED，
  * 连带整个 web 启动一起挂掉 —— 一个配错的生图插件不该让老板的 GUI 起不来。
@@ -124,7 +124,7 @@ export const API = {
    * 存在的理由：桌面版 DSH **没有可见的宿主控制台**（`%APPDATA%\@deepseek-ai\dsh-desktop\logs\`
    * 是空目录，界面上也没有「控制台」入口）。把日志塞进一个打不开的终端等于没写 ——
    * 这条路由 + 面板里的抽屉才是老板真能看到日志的地方，另外日志同时落盘到
-   * `~/.dsh/dsh-creative-panel/logs/host-<日期>.log`，多个进程/重启后也查得到。
+   * `~/.dsh/dsh-imagegen-panel/logs/host-<日期>.log`，多个进程/重启后也查得到。
    */
   logs: '/dsh-creative/logs',
   /**

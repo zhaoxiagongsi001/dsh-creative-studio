@@ -1,5 +1,48 @@
 # 变更记录
 
+## 0.5.7（2026-12-13，兼容 DSH 0.3.0-rc.1）
+
+> 背景：12-13 对 0.3.0-rc.1 做兼容核查，结论是**功能没有阻断**（宿主 5 个服务、客户端 2 个槽位
+> 契约全在，四个界面真机实点正常），但插件没给自己设任何版本门禁，声明还停在 React 18 ——
+> 坏的那天不会提前报警。这一版只补声明与文案，不动功能逻辑。
+
+### 改法
+
+- **版本门禁**：`engines.dsh = ">=0.2.2-rc.5 <0.4.0-0"`。核过 DSH 判定实现
+  （`@deepseek-ai/dsh-app-boot` 的 `semver.satisfies(..., { includePrerelease: true })`）：
+  0.2.2-rc.5 ~ 0.3.x 放行，`0.4.0` 与 `0.4.0-rc.x` 拦下。改之前既无 `engines.dsh`、也没有
+  任何 `@deepseek-ai/dsh-*` peer，兼容检查对本插件永远放行（同 profile 的 dsh-notify-me
+  就因为 `dsh-client-locale` 范围写死 `<0.3.0-0` 被直接拒载）。
+- **React 19 声明**：peer `react` / `react-dom` 由 `^18.3.1` 提到 `^19.3.1`，devDeps 的
+  `@types/react` 提到 `~19.3` 并补 `@types/react-dom`。客户端自 0.2.3-alpha.2 起跑 React 19.3；
+  代码里没有 React 19 移除的 API（无 `ReactDOM.render` / `findDOMNode` / `defaultProps` /
+  字符串 ref），只是让声明追上运行时。
+- **cordis peer**：`^4.0.4` → `^4.2.0`（0.3.0-rc.1 宿主自带 4.2.0，原来靠 caret 兼容，写准下限）。
+- **目录文案**：连接配置弹层与源码注释里的数据目录 `~/.dsh/dsh-creative-panel` 改为
+  `~/.dsh/dsh-imagegen-panel`（旧包名残留，共 11 处）。
+- **`scripts/verify-reverse-live.mjs`**：默认端口 4057 → 14249（当前 GUI），新增 Cookie 鉴权
+  （`--cookie="a=b; c=d"` 或 `DSH_WEB_COOKIE`）。脚本先用 `/dsh-creative/health` 探一次，
+  401 就把取 Cookie 的办法打出来直接退出；连不上时提示端口不对，不白烧两次模型调用。
+  端口只认第一个非开关位置参数（`--cookie=` 不会被误当端口），并支持 `DSH_WEB_PORT`。
+- **自检加两条**（rules-check）：`engines.dsh` 必须存在；peer 与 devDependencies 的
+  React 主版本必须一致 —— 这次的两个洞正好对应这两条。
+
+### 核查证据（0.3.0-rc.1 真机，12-13）
+
+- 宿主服务：`webServer`（18 条路由挂载）、`llm.stream`（`GenerateOptions` 字段与 chunk 类型
+  `text-delta`/`finish` 未变）、`attachments.saveImages`、`agentDefaultModel.currentSelection`、
+  `settings`/`configEditor` —— 逐个对源码确认仍在且签名一致。
+- 客户端槽位：`slots.inject`（ui-renderer `registry.ts`）与 `slots.register`（ui-slots）仍在；
+  `sidebar.panellist` 仍是 root list（id/order/label），`main` 仍是 keyed root 槽（key）。
+- 实点四个界面：侧栏「图像创作」行、词→图面板（历史 184 张缩略图）、图→词面板（模型 chip 显示
+  `opencode-go / deepseek-v4.1-flash`，即 `agentDefaultModel` 路由可用）、连接配置弹层，全部正常。
+- 日志侧：10:43 重启后 18 条路由挂载，11:08 与 12:26 两次生图成功（$0.02 / $0.028）。
+
+### 未做
+
+- 反推未实跑（要点一次聊天模型调用）。结构层面 `saveImages` / `ImageBlock` / `stream` 参数
+  全部对得上，但缺端到端证据；要跑就用上面那个脚本带上 Cookie。
+
 ## 0.5.6（2026-12-01，批 4 自检补网：四张网 + 一条构建契约）
 
 > 背景：11-30 评审用 7 次注入缺陷证明「九段全绿」命中率只有 2/7 —— 把 openai 分支

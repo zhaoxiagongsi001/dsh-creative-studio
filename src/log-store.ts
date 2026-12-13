@@ -75,7 +75,7 @@ function logDateKey(date: Date): string {
   return `${date.getFullYear()}-${logPad(date.getMonth() + 1)}-${logPad(date.getDate())}`
 }
 
-/** 日志目录：`~/.dsh/dsh-creative-panel/logs/`。 */
+/** 日志目录：`~/.dsh/dsh-imagegen-panel/logs/`。 */
 export function logDir(): string {
   return path.join(imagegenHome(), 'logs')
 }

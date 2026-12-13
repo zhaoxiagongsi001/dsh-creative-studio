@@ -863,6 +863,37 @@ check(
   `界面=${mod.PLUGIN_VERSION} package=${pkg.version}`,
 )
 
+/**
+ * 版本门禁：必须声明 `engines.dsh`。
+ *
+ * 不声明它的插件对任何 DSH 版本都「可装可挂」，坏在 0.4 那天不会有人提前拦 —— 同一
+ * profile 里的 dsh-notify-me 就因为 `dsh-client-locale` 范围写死 `<0.3.0-0` 被直接拒载，
+ * 而本插件没声明时是「永远放行」。这条防的是有人把它删掉。
+ *
+ * **范围本身对不对，这条断言管不了**：`^0.2.0` 也能通过，但装到 0.3.0 会被拒。
+ * 范围语义只有 DSH 的 semver 判定说了算（`includePrerelease: true`），改范围请自行核一遍。
+ */
+check(
+  'engines.dsh 已声明（版本门禁）',
+  typeof pkg.engines?.dsh === 'string' && pkg.engines.dsh.trim() !== '',
+  JSON.stringify(pkg.engines ?? null),
+)
+
+/**
+ * React 声明必须与运行时同代。
+ *
+ * 客户端自 DSH 0.2.3-alpha.2 起跑 React 19，peer 若还停在 18，按 peer 装别人的项目就会
+ * 装错版本。0.5.6 之前就是这么漂着的，所以钉住「peer 与 devDependencies 主版本一致」。
+ */
+const majorOf = (range) => (typeof range === 'string' ? range.match(/\d+/)?.[0] : undefined)
+check(
+  'React 声明与 devDependencies 同代',
+  majorOf(pkg.peerDependencies?.react) !== undefined
+    && majorOf(pkg.peerDependencies?.react) === majorOf(pkg.devDependencies?.react)
+    && majorOf(pkg.peerDependencies?.['react-dom']) === majorOf(pkg.devDependencies?.['react-dom']),
+  `peer=${pkg.peerDependencies?.react}/${pkg.peerDependencies?.['react-dom']} · dev=${pkg.devDependencies?.react}/${pkg.devDependencies?.['react-dom']}`,
+)
+
 // ============================================================ 汇总
 
 console.log()

@@ -174,7 +174,7 @@ export function ConfigModal(props: ConfigModalProps): React.JSX.Element {
                   </div>
                 )}
               <div className={css.formTip}>
-                明文只落盘在宿主 <code>~/.dsh/dsh-creative-panel/config.json</code>，保存后前端只看到「已配置」。
+                明文只落盘在宿主 <code>~/.dsh/dsh-imagegen-panel/config.json</code>，保存后前端只看到「已配置」。
               </div>
             </div>
           </div>
