@@ -1,5 +1,11 @@
 # 变更记录
 
+## 0.6.1（2026-12-25，兼容 DSH 0.4.0-alpha.1）
+
+- 仅兼容性调整：`engines.dsh` 由 `>=0.2.2-rc.5 <0.4.0-0` 放宽为 `>=0.2.2-rc.5 <0.5.0-0`，解除 DSH 0.4.0-alpha.1 启动时的版本门禁；功能沿用 0.6.0，反推、生图与持久化逻辑未改。
+- 静态对照 DSH 0.4.0-alpha.1：`webServer.register`、`ctx.inject(['webServer'])`、`agentDefaultModel.currentSelection()`、`llm.stream`、`attachments.saveImages`、客户端 `slots.inject` / `slots.register`、`react` 共享模块与 `window.__ModuleLoader__.load` 接口均未变；0.4 公告的 Cordis 服务键 `.`→`:`、`ctx.on/once` 事件签名、Agent/工具注册重构均未命中本插件。
+- 自检：`npm run check` 九段见下方记录；真机加载与面板验收在重启 DSH 后执行。
+
 ## 0.6.0（2026-12-20，图 → 词反推重构）
 
 > 需求与设计：[REVERSE-REBUILD-2026-12-19.md](docs/REVERSE-REBUILD-2026-12-19.md)（v0.2）、
