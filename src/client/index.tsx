@@ -94,7 +94,13 @@ export function apply(ctx: ClientContext | ClientContextLike): void {
 
 export { PANEL_ID, SidebarIcon }
 export { StudioPanel, apiPath as studioApiPath } from './StudioPanel.tsx'
-export { ReversePane, parseSections, aspectOf, LOCK_DIMENSIONS, DEFAULT_LOCKS } from './ReversePane.tsx'
+export { ReversePane, parseSections, aspectOf } from './ReversePane.tsx'
+/** 单独导出给 `scripts/render-check.mjs`：新参数模型的纯函数（默认值 / 收敛 / 等价）。 */
+export { defaultReverseOptions, coerceReverseOptions, changedCount, emptyTextParts, optionsEquivalent } from '../reverse/params.ts'
+/** 单独导出给 `scripts/render-check.mjs`：参考图计划（编号 / 分工表行 / 提示）。 */
+export { planReferences, referenceHintText, referencePlanLines, referenceSlotLabel } from '../reverse/plan.ts'
+/** 单独导出给 `scripts/render-check.mjs`：离线预览页可以换一套参数看不同状态。 */
+export { loadReverseUiOptions, saveReverseUiOptions, REVERSE_OPTIONS_KEY } from './reverse-ui.ts'
 export { ImageGenPanel } from './ImageGenPanel.tsx'
 /** 单独导出给 `scripts/render-check.mjs`：要断言「配置 vs 面板」冲突判定（可留空字段留空不算冲突）。 */
 export { planConfigConflicts } from './ImageGenPanel.tsx'
@@ -105,5 +111,3 @@ export { Composer } from './Composer.tsx'
 // （生图面板在静态渲染时没有历史条目，走不到那个分支）。
 export { HistoryFacts, HistoryStrip, ResultStage } from './ResultStage.tsx'
 export { createHttpBackend, ROUTES } from './api.ts'
-/** 单独导出给 `scripts/render-check.mjs`：断言「建议」行的折叠/展开是纯算术，不靠人点。 */
-export { CARD_PREVIEW, optionsEquivalent, visibleSuggestedCards } from './reverse-ui.ts'

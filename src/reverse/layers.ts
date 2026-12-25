@@ -1,41 +1,37 @@
 /**
  * system 分层：L0 硬规则 → L1 任务契约 → L2 变更指令 → L3 冲突裁决 →
- * L4 技能背景 → L5 输出协议。
+ * L4 技能背景 → L5 输出协议（2026-12-19 重构）。
  *
- * ## 位置即优先级
+ * 位置即优先级。新模型下：
+ *   · L1 分人物 / 非人物两版；人物有参考图计划时把分工表逐行写进来，并要求照抄到 # 0 开头；
+ *   · L2 由 rules.ts 按「部位 × 来源」渲染；
+ *   · L3 只列按来源生效的吊销条目（skill-overrides.ts）；
+ *   · L4 技能正文只作写作风格；L5 固定 GPT Image 输出协议（不再有方言参数）。
  *
- * 重构前的拼装顺序是反的：技能 43% + 卡片库 33% 在前，参数口径 18% 在后，
- * 唯一的优先级声明只有 76 字符。模型读到的是「先让你描述清楚」，然后才是
- * 「这几项别写」—— 于是它按技能写，出图回到原图。
- *
- * ## 2026-11-22 删掉 L2b「卡片库」
- *
- * 那一层（实测 1502 字符）唯一的作用是让模型在结果开头多写一行「卡片：id,id」，
- * 也就是**替用户猜他想用哪几张风格卡**。v0.4.8 起界面不再消费这份推荐
- * （建议卡只由用户自己点），这 1502 字符就变成每次反推都要送的纯开销，
- * 老板确认删掉。现在 system 只剩六层：默认档 + 技能已加载时实测 5394 字符
- * （删层前约 6960，少 1566 字符 / 22.5%）。
- *
- * ## 预算
- *
- * 每层都有字符预算（需求 FR-5）。超预算**不是警告，是失败** —— 自检直接红，
- * 否则「system 悄悄胖回去」这件事永远不会有人发现（NFR-1）。
+ * 预算仍是硬约束：超预算不是警告，而是自检失败。总长上限 9500 不变。
  */
 import { protocolInstruction } from './protocol.ts'
-import { referencePlanText, dimensionOf, type Delta } from './delta.ts'
-import type { DimensionId } from './spec.ts'
+import { PART_IDS, type ReverseOptions } from './params.ts'
+import { planReferences, referencePlanLines, type ReferencePlanEntry } from './plan.ts'
 import type { SkillBundle } from './skill.ts'
 import { HARD_RULES } from './rules.ts'
 import type { LayerId, SystemLayer } from './layers-types.ts'
+import type { Delta } from './delta.ts'
 
 export type { LayerId, SystemLayer }
 
-/** 各层字符预算（需求 FR-5）。 */
+/**
+ * 各层字符预算（§5.1 建议值；实现后按实测回填）。
+ *
+ * 2026-12-19 新模型实测（夹具技能、阈值内）：L1 最高 475（有分工表 + 照抄要求），
+ * L2 最高 1814（四部位全参考图），L3 最高 **413**（四部位全参考图：8 条吊销）。
+ * L3 原建议 400 容不下四部位全开 → 按实测回填 420；L1 仍留 900 的余量给不同计划。
+ */
 export const LAYER_BUDGETS: Record<LayerId, number> = {
   L0: 600,
-  L1: 500,
+  L1: 900,
   L2: 3000,
-  L3: 400,
+  L3: 420,
   L4: 2800,
   L5: 800,
 }
@@ -50,10 +46,10 @@ export const LAYER_TITLES: Record<LayerId, string> = {
   L5: '输出协议',
 }
 
-/** system 里的层顺序（顺序即优先级，断言 1 就查它）。 */
+/** system 里的层顺序（顺序即优先级）。 */
 export const LAYER_ORDER: readonly LayerId[] = ['L0', 'L1', 'L2', 'L3', 'L4', 'L5']
 
-/** L4 的固定前置声明（需求 FR-5.4，逐字固定，别改）。 */
+/** L4 的固定前置声明（逐字固定，别改）。 */
 export const SKILL_PREAMBLE =
   '以下技能正文仅作写作风格与结构参考；与 L0–L3 冲突时一律以 L0–L3 为准。'
 
@@ -68,73 +64,76 @@ function layerOf(id: LayerId, body: string): SystemLayer {
   }
 }
 
-/** L0：硬规则。 */
+/** L0：硬规则（HARD_RULES 已删掉 Gemini 半句）。 */
 export function renderL0(): SystemLayer {
   return layerOf('L0', HARD_RULES)
 }
 
-/**
- * L1：任务契约。
- *
- * 这一层是重构新增的**跨阶段事实层**：反推只看到原图，而正文里会出现「参考图 N」。
- * 以前这些事实散在 B2/C2 的正文句里，每加一个替换档位就要重写一遍，还容易自相矛盾。
- */
-export function renderL1(delta: Delta): SystemLayer {
-  const lines: string[] = []
-  lines.push('本次反推的输入只有 1 张图：原图（被反推的素材）。构图、机位、景别、光效、场景、色调、道具一律以原图为准。')
+/** 这次哪些参考图负责哪些部位（用于 L1 的「正文不许写具体内容」行）。 */
+function refOwnerGroups(plan: readonly ReferencePlanEntry[]): string[] {
+  const groups: string[] = []
+  for (const entry of plan) {
+    const names = entry.parts.map((id) => PART_IDS.includes(id) ? PART_NAMES[id] : id)
+    if (names.length > 0) groups.push(`${names.join('、')}由参考图 ${entry.index} 决定`)
+  }
+  return groups
+}
 
-  if (delta.referencePlan.length === 0) {
-    lines.push('本次**不需要**贴参考图：正文里不要出现「参考图 N」这类归属句，所有维度按原图如实写。')
-  } else {
-    const planLines = referencePlanText(delta)
-    lines.push(planLines.join('\n'))
-    // 需求 FR-7.2：这份分工表必须**原样出现在提示词开头**（用户复制去生图时要看到）。
-    // 放在 # 0 段内部而不是协议之外，是为了不破坏「前两行类型/卡片 + # 0–# 6」的输出协议。
-    // 行数不写死：只换一项时只有「表头 + 1 行」（A3 就是这样），写「三行」会逼模型自己改格式
-    // ——2026-11-16 真机验证里 A3 被改成编号列表，就是这句写死导致的。
-    lines.push(`请把上面这份分工表**逐行照抄**到 \`# 0\` 段开头（${planLines.length} 行，编号与角色一字不改），再写 0 段其余内容。`)
-    lines.push('原图不要编进分工表：分工表只列「生图时会贴的参考图」，原图信息用文字写死。')
-    const replacedNames = delta.dimensions
-      .filter((item) => item.mark === 'REPLACE')
-      .map((item) => DIMENSION_NAME[item.dimension])
-      .filter((name): name is string => name !== undefined)
-    if (replacedNames.length > 0) {
-      lines.push(`正文不许写具体内容：${replacedNames.join('、')} 由参考图决定，只写「取自参考图 N」的归属句与画面关系（占比 / 走向 / 受光 / 褶皱 / 机位），不写它们的款式、颜色、角度等细节。`)
-    }
+const PART_NAMES: Record<(typeof PART_IDS)[number], string> = {
+  face: '脸',
+  body: '身材',
+  clothing: '服装',
+  pose: '姿势',
+}
+
+/**
+ * L1：任务契约（人物 / 非人物两版）。
+ *
+ * 非人物不出现参考图分工表，也不要求照抄；人物没有参考图时明确写「不需要贴参考图」。
+ */
+export function renderL1(options: ReverseOptions): SystemLayer {
+  const lines: string[] = []
+  const plan = planReferences(options)
+
+  if (options.subject === 'other') {
+    const modify = options.modifyText.trim()
+    lines.push('本次反推的输入只有 1 张图：原图（被反推的素材）。任务是「画面复刻（非人物）」：主体不是人物，按原图如实描述全部六段；不做人物替换，不写「参考图 N」这类归属句，不需要贴参考图。')
+    lines.push(modify === ''
+      ? '本次没有修改要求：六段全部按原图如实写。'
+      : '只把用户写到的修改落到对应段落；没提到的方面一律照原图，其余六段照原图如实写。')
+    lines.push('技能里的读图工具、回显判定理由、保存 txt 等本地流程步骤在本链路不适用。')
+    return layerOf('L1', lines.join('\n'))
   }
 
+  lines.push('本次反推的输入只有 1 张图：原图（被反推的素材）。任务是「人物改图」：主体是人物，只按 L2 的逐部位来源表写；构图、机位、景别、光效、场景、色调、道具一律以原图为准。')
+
+  if (plan.length === 0) {
+    lines.push('本次**不需要**贴参考图：正文里不要出现「参考图 N」这类归属句；标为「自填」的部位按用户意图扩写，其余部位照原图如实写。')
+  } else {
+    const planLines = referencePlanLines(plan)
+    lines.push(...planLines)
+    // 括号句只给反推模型看，不在要求照抄的 planLines 里（最终提示词 # 0 不会带它）。
+    lines.push(plan.length === 1
+      ? '（本次反推你现在看不到这张参考图，不要猜它的内容。）'
+      : '（本次反推你现在看不到这些参考图，不要猜它们的内容。）')
+    lines.push(`请把上面这份分工表**逐行照抄**到 \`# 0\` 段开头（共 ${planLines.length} 行：第 1 行照抄「${planLines[0]}」，后面每条「· 参考图 i = …」也逐条照抄；编号与角色一字不改），再写 0 段其余内容。`)
+    lines.push('原图不要编进分工表：分工表只列「生图时会贴的参考图」，原图信息用文字写死。')
+    lines.push(`正文不许写具体内容：${refOwnerGroups(plan).join('；')}，只写「取自参考图 N」的归属句与画面关系（占比 / 走向 / 受光 / 褶皱 / 机位），不写它们的具体长相、款式、颜色、角度等细节。`)
+  }
+  // 自填部位同样要遵守 L2 的扩写口径与 L3 的吊销，这里不重复正文。
   lines.push('技能里的读图工具、回显判定理由、保存 txt 等本地流程步骤在本链路不适用。')
   return layerOf('L1', lines.join('\n'))
 }
 
-/** 维度中文名（L1 正文用）。 */
-const DIMENSION_NAME: Partial<Record<string, string>> = {
-  face: '面部',
-  body: '身形',
-  pose: '姿态',
-  clothing: '服装',
-  composition: '构图',
-  lighting: '光线',
-  scene: '场景',
-  color: '色调',
-  props: '道具',
-}
-
-/**
- * L2：变更指令。
- *
- * 正文由 `rules.ts` 的渲染器生成（Δ → 中文口径句），这一层只负责标记与预算。
- */
+/** L2：变更指令（正文由 rules.ts 按来源表生成，这里只加层标记与预算）。 */
 export function renderL2Layer(body: string): SystemLayer {
   return layerOf('L2', body)
 }
 
-/** L3：冲突裁决（技能被吊销的描写权，登记表在 `skill-overrides.ts`）。 */
+/** L3：冲突裁决（技能被吊销的描写权，登记表在 skill-overrides.ts）。 */
 export function renderL3(delta: Delta): SystemLayer {
   const lines: string[] = ['下面这些技能写法本轮**一律不执行**，冲突时以 L0–L3 为准：']
-  for (const item of delta.overrides) {
-    lines.push(`· ${item.skillEntry}`)
-  }
+  for (const item of delta.overrides) lines.push(`· ${item.skillEntry}`)
   return layerOf('L3', lines.join('\n'))
 }
 
@@ -146,9 +145,9 @@ export function renderL4(skill: SkillBundle): SystemLayer {
   return layerOf('L4', body)
 }
 
-/** L5：输出协议（收尾，模型对最近一条指令遵守率最高）。 */
-export function renderL5(dialect: string): SystemLayer {
-  return layerOf('L5', protocolInstruction(dialect))
+/** L5：输出协议（固定 GPT Image 写法；不再接受方言参数）。 */
+export function renderL5(): SystemLayer {
+  return layerOf('L5', protocolInstruction())
 }
 
 /** 一层的渲染结果里带标记的正文（拼 system 用）。 */
@@ -169,12 +168,7 @@ export interface BudgetViolation {
   over: number
 }
 
-/**
- * 检查各层预算。
- *
- * @param layers - 已渲染的层。
- * @returns 超预算的层（空数组 = 全绿）。
- */
+/** 检查各层预算。 */
 export function budgetViolations(layers: readonly SystemLayer[]): BudgetViolation[] {
   const violations: BudgetViolation[] = []
   for (const layer of layers) {
@@ -186,20 +180,15 @@ export function budgetViolations(layers: readonly SystemLayer[]): BudgetViolatio
   return violations
 }
 
-/** 整份 system 的总字符上限（需求 FR-5.1）。 */
+/** 整份 system 的总字符上限。 */
 export const SYSTEM_CHAR_LIMIT = 9500
 
 /**
- * 参考图分工表是否与 Δ 完全一致（断言 5 的实现）。
- *
- * 抽成函数而不是写在自检里：界面提示、提示词、断言读的是同一段派生逻辑。
+ * 参考图分工表是否与计划逐行一致（编号 / 角色 / 部位一字不改）。
+ * @param plan - `planReferences(options)` 的结果。
+ * @param text - 要检查的正文（system 或模型输出的 # 0 开头）。
  */
-export function referenceTableMatches(delta: Delta, text: string): boolean {
-  const expected = referencePlanText(delta)
+export function referenceTableMatches(plan: readonly ReferencePlanEntry[], text: string): boolean {
+  const expected = referencePlanLines(plan)
   return expected.every((line) => text.includes(line))
-}
-
-/** 某个维度是否 REPLACE（断言 3 用它挑 REPLACE 小节）。 */
-export function isReplaced(delta: Delta, dimension: DimensionId): boolean {
-  return dimensionOf(delta, dimension)?.mark === 'REPLACE'
 }

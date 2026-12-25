@@ -364,11 +364,39 @@ check('反推响应不再带卡片推荐字段（协议 v3 下线）',
   JSON.stringify(Object.keys(normalReverse.body ?? {})))
 // 2026-11-16 重构：响应里带上参考图分工（界面小字与生图槽标签都靠它，批二接界面）。
 check(
-  '反推响应带参考图分工（referencePlan / 标签 / 提示文案）',
+  '反推响应带参考图分工（新模型默认：空计划 + 不需要贴参考图）',
   Array.isArray(normalReverse.body?.referencePlan)
   && Array.isArray(normalReverse.body?.referenceLabels)
-  && typeof normalReverse.body?.referenceHint === 'string',
+  && normalReverse.body.referenceLabels.length === 0
+  && normalReverse.body?.referenceHint === '不需要贴参考图',
   JSON.stringify(normalReverse.body?.referenceLabels),
+)
+// 新参数模型走真路由：换脸 + 换服装共用主参考图 → 响应里应回 1 张共享主参考图的槽位与提示。
+const sharedReverse = await hit('POST', '/dsh-creative/reverse', {
+  body: {
+    images: { source: `data:image/png;base64,${Buffer.from('smoke').toString('base64')}` },
+    options: {
+      subject: 'person',
+      parts: {
+        face: { source: 'reference', text: '', ownRef: false },
+        body: { source: 'original', text: '', ownRef: false },
+        clothing: { source: 'reference', text: '', ownRef: false },
+        pose: { source: 'original', text: '', ownRef: false },
+      },
+      modifyText: '',
+      nsfw: '',
+    },
+  },
+})
+check(
+  '新参数走真路由：换脸 + 换服装共用主参考图 → 标签 / 提示 / 槽位同源',
+  sharedReverse.status === 200
+  && sharedReverse.body?.ok === true
+  && JSON.stringify(sharedReverse.body?.referenceLabels) === JSON.stringify(['1 主参考图（脸·服装）'])
+  && sharedReverse.body?.referenceHint === '生图需贴 1 张参考图：1 主参考图（脸·服装）'
+  && sharedReverse.body?.referencePlan?.[0]?.role === 'shared'
+  && sharedReverse.body?.referencePlan?.[0]?.label === '主参考图（脸·服装）',
+  JSON.stringify({ labels: sharedReverse.body?.referenceLabels, plan: sharedReverse.body?.referencePlan }),
 )
 // 旧客户端形状（`{ image }`）仍然可用：宿主只取这一张图，多带的字段静默忽略。
 const legacyReverse = await hit('POST', '/dsh-creative/reverse', {

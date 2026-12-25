@@ -967,3 +967,135 @@ body[data-ds-dark-theme] .bandTop .cnt { color: var(--dsw-static-deepseek-300); 
   letter-spacing: 0.2px;
 }
 
+
+/* ==========================================================================
+   反推参数区（2026-12-19 重构）：主体切换 + 四部位「原图 / 参考图 / 自填」
+   + 单独参考图 + NSFW 三档。旧的 .ck / .cc / .advRow / .atlas 等留给别处或待清。
+   ========================================================================== */
+
+/* 新的参数块之间用虚线分隔（旧的 .optRow + .optRow 只对相邻的 optRow 生效，
+   现在每个部位是 partBlock 包着一条 optRow，所以统一用 rowDivider）。 */
+.rowDivider { border-top: 1px dashed var(--dsw-alias-border-l1); }
+
+/* 参数行左侧标签：换脸 / 换身材 / 换服装 / 换姿势 都是三字，旧 34px 会被挤成两行 */
+.band .cl { width: 46px; }
+
+/* 「修改要求」四个字不能按 46px 折成两行：非人物那行让它按内容宽、不换行 */
+.modifyHead .cl { width: auto; white-space: nowrap; }
+
+/* 互斥分段控件（主体 / 来源 / NSFW 共用）：比一排带勾的 .ck 更能表达「三选一」 */
+.seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  border-radius: 9px;
+  background: var(--dsw-alias-bg-layer-1);
+  flex: none;
+}
+
+.segBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 24px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.segBtn:hover:not(.segOn) {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.segBtn:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: 1px;
+}
+
+.segOn {
+  background: var(--dsw-alias-state-business-tertiary);
+  color: var(--dsw-static-deepseek-600);
+  font-weight: 500;
+}
+
+body[data-ds-dark-theme] .segOn { color: var(--dsw-static-deepseek-300); }
+
+/* 「单独参考图」勾选：只在 身材 / 服装 / 姿势 且来源=参考图 时出现 */
+.ownRef {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 2px;
+  font-size: 11.5px;
+  color: var(--dsw-alias-label-secondary);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ownRef input {
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  accent-color: var(--dsw-alias-state-business-primary);
+  cursor: pointer;
+}
+
+.ownRef:hover { color: var(--dsw-alias-label-primary); }
+
+/* 当前部位实际用第几张参考图（和分工表 / 生图槽位同编号） */
+.refNo {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  background: var(--dsw-alias-bg-l2);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.partBlock { min-width: 0; }
+
+/* 自填输入行：和上面的分段控件同缩进（左边空出 .cl 的宽度） */
+.textRow {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 0 0 5px;
+}
+
+.textRow .cl { flex: none; }
+.textRow .warnText { flex: none; }
+.textInputEmpty { border-color: var(--dsw-alias-border-l4); }
+
+/* 非人物：修改要求的标题行与输入框 */
+.modifyHead {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  min-width: 0;
+  padding: 7px 0 5px;
+}
+
+/* 多行框默认是 content-box：width:100% 再加 padding/border 会比参数带宽 18px（审计量出溢出）。
+   统一按 border-box 算，输入框的边框不再压到灰底外面。 */
+.band .textArea,
+.band .textInput { box-sizing: border-box; }
+.band .textArea { margin: 0 0 6px; min-height: 60px; }
+
+

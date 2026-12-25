@@ -121,12 +121,17 @@ export interface PanelDraft {
   updatedAt: number
 }
 
-/** 一张参考图的角色标签（形状与客户端 `types.ts` 的同名类型逐字段一致）。 */
+/**
+ * 一张参考图的角色标签（形状与客户端 `types.ts` 的同名类型逐字段一致）。
+ * 2026-12-19 重构：新结果是 shared / own + 较长标签（主参考图（脸·身材））；
+ * 旧归档的 face / clothing / pose 仍能读出来。
+ */
 export interface ReferenceSlotPlan {
   index: number
-  role: 'face' | 'clothing' | 'pose'
+  role: 'shared' | 'own' | 'face' | 'clothing' | 'pose'
   label: string
-  needFullBody: boolean
+  needFullBody?: boolean
+  parts?: string[]
 }
 
 /** 草稿文件的绝对路径。 */
@@ -198,13 +203,13 @@ export function coercePendingReferences(value: unknown): string[] {
 /**
  * 收敛「参考图角色标签」。
  *
- * 只认 `{index, role, label, needFullBody}` 这一种形状：角色必须是三种之一，编号 1–16，
- * label 限长（它是画在缩略图角上的几个字）。**编号保持原样、不重排** —— 编号是反推给的，
- * 宿主重排就会和提示词里的「参考图 N」对不上。
+ * 只认 `{index, role, label, needFullBody?, parts?}` 这一种形状：新角色是 shared / own，
+ * 旧归档的 face / clothing / pose 也认；编号 1–16、label 限长 24（新标签「主参考图（脸·身材）」）。
+ * **编号保持原样、不重排** —— 编号是反推给的，宿主重排就会和提示词里的「参考图 N」对不上。
  */
 export function coerceReferenceSlots(value: unknown): ReferenceSlotPlan[] {
   if (!Array.isArray(value)) return []
-  const roles: ReferenceSlotPlan['role'][] = ['face', 'clothing', 'pose']
+  const roles: ReferenceSlotPlan['role'][] = ['shared', 'own', 'face', 'clothing', 'pose']
   const out: ReferenceSlotPlan[] = []
   for (const item of value) {
     if (out.length >= MAX_PENDING_REFERENCES) break
@@ -213,13 +218,17 @@ export function coerceReferenceSlots(value: unknown): ReferenceSlotPlan[] {
     const index = typeof source.index === 'number' && Number.isInteger(source.index) ? source.index : 0
     if (index < 1 || index > MAX_PENDING_REFERENCES) continue
     if (typeof source.role !== 'string' || !roles.includes(source.role as ReferenceSlotPlan['role'])) continue
-    const label = draftText(source.label, 8).trim()
+    const label = draftText(source.label, 24).trim()
     if (label === '') continue
+    const parts = Array.isArray(source.parts)
+      ? source.parts.filter((p): p is string => typeof p === 'string').slice(0, 4)
+      : undefined
     out.push({
       index,
       role: source.role as ReferenceSlotPlan['role'],
       label,
       needFullBody: source.needFullBody === true,
+      ...(parts !== undefined && parts.length > 0 ? { parts } : {}),
     })
   }
   // 同一编号只保留第一条：编号是「第几张图」，重复的只会让标签打架。

@@ -296,12 +296,17 @@ export interface PanelDraft {
 export interface ReferenceSlotPlan {
   /** 编号（1 起，连续）。 */
   index: number
-  /** 角色：面部 / 服装 / 姿态。 */
-  role: 'face' | 'clothing' | 'pose'
-  /** 槽位标签文字：`面部` / `人物` / `服装` / `姿态`。 */
+  /**
+   * 新结果（2026-12-19 重构）：`shared` = 共用的主参考图；`own` = 某部位单独参考图。
+   * 旧归档里可能还是 `face` / `clothing` / `pose` —— 能读就照原标签显示。
+   */
+  role: 'shared' | 'own' | 'face' | 'clothing' | 'pose'
+  /** 槽位标签文字：新结果 `主参考图（脸·身材）` / `服装参考图`；旧归档 `面部` / `人物` …。 */
   label: string
-  /** 这张图要不要能看清全身（A2 换身材 / A3 整身换人）。 */
-  needFullBody: boolean
+  /** 旧归档的「要能看清全身」标记；新结果没有这个语义（只兼容读取）。 */
+  needFullBody?: boolean
+  /** 这张图承担哪些部位（新结果才有）：face / body / clothing / pose。 */
+  parts?: string[]
 }
 
 /**
@@ -597,12 +602,12 @@ export interface HostLogs {
    类型与 `src/reverse/generate.ts` 的请求/响应逐字段对应。
 */
 
-import type { ReverseOptions } from '../reverse/spec.ts'
+import type { ReverseOptions } from '../reverse/params.ts'
 
 /**
  * 反推选项。
  *
- * **定义已经搬到 `src/reverse/spec.ts`**（档位单一事实源，2026-11-16 重构）：
+ * **定义在 `src/reverse/params.ts`**（2026-12-19 重构：主体 + 四部位来源 + NSFW 三档）：
  * 客户端与宿主曾经各写一份同形接口，改一个档位要改两处、且没有任何断言能拦住漂移。
  * 这里只转发，避免两处类型各说各话。
  */
@@ -665,23 +670,26 @@ export interface ReverseResult {
    */
   mode?: 'copy' | 'replace' | 'create'
   /**
-   * 参考图分工（编号 → 角色），与提示词开头的分工表同源。
+   * 参考图分工（编号 → 角色），与提示词开头的分工表同源（2026-12-19 新模型）。
    *
-   * 生图面板拿它给参考图槽打标签（`1 面部` / `2 服装` / `3 姿态`），
-   * 于是「提示词说参考图 2、槽里却是第 1 张」这种错位从结构上不可能发生。
+   * 新结果是 `role: 'shared' | 'own'` + `label`（`主参考图（脸·身材）` / `服装参考图`）
+   * + `parts`；旧归档的 `face` / `clothing` / `pose` 仍可能出现在这里，兼容读取。
+   * 生图面板拿它给参考图槽打标签（`1 主参考图（脸·服装）` / `2 服装参考图`）。
    */
   referencePlan?: Array<{
     index: number
-    role: 'face' | 'clothing' | 'pose'
-    /** 槽位标签：`面部` / `人物` / `服装` / `姿态`。 */
+    role: 'shared' | 'own' | 'face' | 'clothing' | 'pose'
+    /** 槽位标签（不带编号）：`主参考图（脸·身材）` / `服装参考图` / 旧 `面部` 等。 */
     label: string
-    /** 这张图要不要能看清全身（A2 / A3 需要）。 */
-    needFullBody: boolean
-    dimensions: string[]
+    /** 旧归档的全身标记；新结果没有这个语义。 */
+    needFullBody?: boolean
+    /** 这张图承担的部位：face / body / clothing / pose（新结果才有）。 */
+    parts?: string[]
+    dimensions?: string[]
   }>
-  /** 槽位标签（`1 面部` 这种），顺序即剥图顺序。 */
+  /** 槽位标签（`1 主参考图（脸·服装）` 这种），顺序即剥图顺序。 */
   referenceLabels?: string[]
-  /** 参数区底部小字：「生图需贴 2 张参考图：1 面部 · 2 服装」。 */
+  /** 参数区底部小字：「生图需贴 2 张参考图：1 主参考图（脸·身材） · 2 服装参考图」。 */
   referenceHint?: string
   /** 提示词开头的分工表原文。 */
   referenceTable?: string[]

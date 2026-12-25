@@ -22,8 +22,9 @@ import { pluginRoot } from '../plugin-root.ts'
 import { badRequestBody, forbiddenBody, isLoopbackRequest, methodBody, readJsonBody, writeJson } from '../http.ts'
 import { hostLog } from '../log-store.ts'
 import { composeSystem, diagnose, SYSTEM_CHAR_LIMIT } from './compose.ts'
-import type { ReverseOptions } from './spec.ts'
-import { referenceHintText, referenceLabels, referencePlanText } from './delta.ts'
+import { coerceReverseOptions, type ReverseOptions } from './params.ts'
+import { referenceLabels, referencePlanText } from './delta.ts'
+import { referenceHintText, referenceSlotsOf } from './plan.ts'
 import { parseReverseOutput } from './protocol.ts'
 import { inferType } from './infer.ts'
 
@@ -256,7 +257,8 @@ export async function handleReverse(ctx: ReverseContext | readonly ReverseContex
     return
   }
 
-  const options: ReverseOptions = (payload.options ?? {}) as ReverseOptions
+  // 请求体里的 options 是客户端传来的外部值：收敛成新模型（缺字段回默认、旧档位字段忽略）。
+  const options: ReverseOptions = coerceReverseOptions(payload.options ?? {})
 
   const llm = serviceOf(contexts, 'llm')
   const attachments = serviceOf(contexts, 'attachments')
@@ -497,15 +499,15 @@ export async function handleReverse(ctx: ReverseContext | readonly ReverseContex
     routeSource: route.source,
     elapsedMs: Date.now() - startedAt,
     /**
-     * 参考图分工（本次 Δ 的派生结果）。
+     * 参考图分工（本次参考图计划 → 槽位标签）。
      *
-     * 界面用它显示「生图需贴 2 张参考图：1 面部 · 2 服装」，生图面板用它给参考图槽
-     * 打角色标签 —— 与提示词开头的分工表同源，不会出现「提示词说参考图 2、槽里是第 1 张」。
+     * 界面用它显示「生图需贴 2 张参考图：1 主参考图（脸·身材） · 2 服装参考图」，
+     * 生图面板用它给参考图槽打角色标签 —— 与提示词开头的分工表同源。
      */
     mode: bundle.delta.mode,
-    referencePlan: bundle.delta.referencePlan,
+    referencePlan: referenceSlotsOf(bundle.delta.referencePlan),
     referenceLabels: referenceLabels(bundle.delta),
-    referenceHint: referenceHintText(bundle.delta),
+    referenceHint: referenceHintText(bundle.delta.referencePlan),
     /** 提示词开头的分工表原文（排查「提示词里到底写了什么」时直接用）。 */
     referenceTable: referencePlanText(bundle.delta),
   })

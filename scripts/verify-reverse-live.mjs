@@ -78,76 +78,96 @@ async function reverse(options) {
   return { status: response.status, elapsedMs: Date.now() - startedAt, body }
 }
 
+const originalPart = () => ({ source: 'original', text: '', ownRef: false })
 const baseOptions = {
-  redraw: 'D2',
-  lockStrength: 'medium',
-  locks: ['构图', '光线', '姿态', '色调'],
+  subject: 'person',
+  parts: { face: originalPart(), body: originalPart(), clothing: originalPart(), pose: originalPart() },
+  modifyText: '',
   nsfw: '',
-  dialect: 'gpt',
-  cards: [],
 }
 
-// ============================================================ 用例一：A1 + B2（AC-2：脸与衣服都走参考图）
+// ============================================================ 用例一：换脸 + 换服装，共用主参考图 1（设计稿核心样例）
 
-console.log(`\n=== A1 + B2（换脸 + 换衣）→ POST ${base}/dsh-creative/reverse ===`)
-const replace = await reverse({ ...baseOptions, person: 'A1', clothing: 'B2' })
+console.log(`\n=== 换脸 + 换服装（共用主参考图）→ POST ${base}/dsh-creative/reverse ===`)
+const sharedParts = {
+  ...baseOptions.parts,
+  face: { source: 'reference', text: '', ownRef: false },
+  clothing: { source: 'reference', text: '', ownRef: false },
+}
+const replace = await reverse({ ...baseOptions, parts: sharedParts })
 const rt = typeof replace.body.text === 'string' ? replace.body.text : ''
 
 check('HTTP 200', replace.status === 200, String(replace.status))
 check('ok=true', replace.body.ok === true, `${replace.body.ok} ${replace.body.code ?? ''} ${replace.body.message ?? ''}`)
-check('v0.3.0 新字段存在（宿主确实加载了新构建）', replace.body.mode !== undefined && Array.isArray(replace.body.referencePlan),
+check('新字段存在（宿主确实加载了新构建）', replace.body.mode !== undefined && Array.isArray(replace.body.referencePlan),
   `mode=${replace.body.mode} plan=${JSON.stringify(replace.body.referencePlan)}`)
 check('模式判定为替换', replace.body.mode === 'replace', String(replace.body.mode))
-check('分工 2 张：1 面部 / 2 服装',
-  JSON.stringify(replace.body.referenceLabels) === JSON.stringify(['1 面部', '2 服装']),
+check('分工 1 张：1 主参考图（脸·服装）',
+  JSON.stringify(replace.body.referenceLabels) === JSON.stringify(['1 主参考图（脸·服装）']),
   JSON.stringify(replace.body.referenceLabels))
-check('参数区提示文案可用', replace.body.referenceHint === '生图需贴 2 张参考图：1 面部 · 2 服装', String(replace.body.referenceHint))
-check('提示词里有分工表（≥2 行「参考图 N =」）',
-  (rt.match(/参考图\s*\d\s*=/g) ?? []).length >= 2,
-  String((rt.match(/参考图\s*\d\s*=/g) ?? []).length))
-check('服装归属到参考图 2（编号与 Δ 一致）', /取自参考图\s*2/.test(rt), rt.slice(0, 80))
+check('参数区提示文案可用', replace.body.referenceHint === '生图需贴 1 张参考图：1 主参考图（脸·服装）', String(replace.body.referenceHint))
+check('提示词里有分工表（「本次生图会提供 1 张参考图：」+「· 参考图 1 = 主参考图…」）',
+  rt.includes('本次生图会提供 1 张参考图：') && rt.includes('· 参考图 1 = 主参考图（脸、服装取自它；不取图中其他内容）'),
+  rt.slice(0, 200))
+check('服装与脸都归属到参考图 1（编号与计划一致）', /取自参考图\s*1/.test(rt) && rt.includes('取自参考图 1'), rt.slice(0, 80))
 check('没有退回「按原图服装」', !/服装[^\n]{0,20}按原图/.test(rt) && !rt.includes('即本图'))
-check('没有已删概念（态 1 / 多图分工 / 服饰参考图）', !/态 1|态 2|【多图分工】|服饰参考图/.test(rt))
+check('没有已删概念（方言 / 建议卡 / 旧档位）', !/方言|建议卡|追加要求|\bA[1-3]\b|\bB[1-3]\b/.test(rt))
 check('正文以 # 0 开头（元信息已剥离）', rt.trimStart().startsWith('# 0'), rt.trimStart().slice(0, 30))
 check('正文 >200 字', rt.length > 200, `${rt.length} 字`)
 check('耗时合理（<180s）', replace.elapsedMs < 180_000, `${(replace.elapsedMs / 1000).toFixed(1)}s`)
 
-// ============================================================ 用例二：A3（AC-5：只 1 张人物图，姿态同源）
+// ============================================================ 用例二：换脸 + 服装单独参考图（2 张，编号 1 / 2）
 
-console.log('\n=== A3（整身换人）===')
-const a3 = await reverse({ ...baseOptions, person: 'A3', pose: 'C1' })
-const at = typeof a3.body.text === 'string' ? a3.body.text : ''
+console.log('\n=== 换脸 + 换服装（服装单独参考图）===')
+const own = await reverse({
+  ...baseOptions,
+  parts: {
+    ...baseOptions.parts,
+    face: { source: 'reference', text: '', ownRef: false },
+    clothing: { source: 'reference', text: '', ownRef: true },
+  },
+})
+const ot = typeof own.body.text === 'string' ? own.body.text : ''
 
-check('HTTP 200', a3.status === 200, String(a3.status))
-check('ok=true', a3.body.ok === true, `${a3.body.ok} ${a3.body.code ?? ''} ${a3.body.message ?? ''}`)
-check('分工 1 张，标签为「人物」（A3 需要全身）',
-  JSON.stringify(a3.body.referenceLabels) === JSON.stringify(['1 人物']),
-  JSON.stringify(a3.body.referenceLabels))
-check('提示词里写「参考图 1」且不出现参考图 2/3', /参考图\s*1/.test(at) && !/参考图\s*[23]/.test(at), at.slice(0, 80))
-check('姿态写明取自同一张人物图', /姿态[^\n]{0,60}参考图\s*1/.test(at), at.slice(0, 80))
+check('HTTP 200', own.status === 200, String(own.status))
+check('ok=true', own.body.ok === true, `${own.body.ok} ${own.body.code ?? ''} ${own.body.message ?? ''}`)
+check('分工 2 张：1 主参考图（脸） / 2 服装参考图',
+  JSON.stringify(own.body.referenceLabels) === JSON.stringify(['1 主参考图（脸）', '2 服装参考图']),
+  JSON.stringify(own.body.referenceLabels))
+check('提示词分工表是 2 张（脸 1、服装 2）',
+  ot.includes('本次生图会提供 2 张参考图：') && ot.includes('· 参考图 2 = 服装参考图（服装取自它；不取图中其他内容）'),
+  ot.slice(0, 200))
+check('服装归属到参考图 2（不是主参考图 1）', /取自参考图\s*2/.test(ot) && !/取自参考图\s*1[^\n]{0,40}服装/.test(ot), ot.slice(0, 120))
 
 // ============================================================ 汇总
 
 const failed = checks.filter((item) => !item.ok)
+// 全文留档（方便人工复核模型有没有照分工表、锁脸句、归属句写）；JSON 只留摘要。
+await writeFile(path.join(root, 'probe', 'verify-reverse-live-replace.txt'), rt, 'utf8')
+await writeFile(path.join(root, 'probe', 'verify-reverse-live-own.txt'), ot, 'utf8')
 await writeFile(
   path.join(root, 'probe', 'verify-reverse-live.json'),
   JSON.stringify({
     port,
+    verifiedAt: new Date().toISOString(),
     replace: {
       status: replace.status,
       elapsedMs: replace.elapsedMs,
       mode: replace.body.mode,
       labels: replace.body.referenceLabels,
       hint: replace.body.referenceHint,
+      warnings: replace.body.warnings,
       chars: rt.length,
       textHead: rt.slice(0, 600),
     },
-    a3: {
-      status: a3.status,
-      elapsedMs: a3.elapsedMs,
-      labels: a3.body.referenceLabels,
-      chars: at.length,
-      textHead: at.slice(0, 600),
+    own: {
+      status: own.status,
+      elapsedMs: own.elapsedMs,
+      labels: own.body.referenceLabels,
+      hint: own.body.referenceHint,
+      warnings: own.body.warnings,
+      chars: ot.length,
+      textHead: ot.slice(0, 600),
     },
     checks,
   }, null, 2),

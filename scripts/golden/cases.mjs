@@ -1,126 +1,73 @@
 /**
- * golden 快照的 12 组固定参数。
+ * golden 快照固定参数（2026-12-19 新模型）。
  *
- * 为什么固定在这里：golden 的判据是「system 逐字节可比」。参数只要有一处随手写，
- * 12 组就不可复现，快照回归等于没有。所以这张表是**唯一**来源：
- * `scripts/golden-check.mjs` 与 `scripts/rules-check.mjs` 都从这里取。
+ * 判据仍是「system 逐字节可比」：参数固定在这里，技能固定用 `scripts/golden/skill-fixture`。
+ * 覆盖新模型的语义面：
+ *  00 默认（人物 + 四部位原图 + NSFW 不处理）
+ *  01 只换脸（参考图 1 = 主参考图（脸））
+ *  02 换脸 + 换服装，共用主参考图 1（设计稿核心样例）
+ *  03 换脸 + 换服装单独参考图（1 主参考图（脸） / 2 服装参考图）
+ *  04 四部位全参考图（1 主参考图（脸·服装） / 2 身材参考图 / 3 姿势参考图）
+ *  05 只换服装（没有脸，参考图 1 = 服装参考图）
+ *  06 没人用主参考图：服装单独 / 姿势单独，编号从 1 起、按服装→姿势
+ *  07 换脸自填（无参考图计划 + 自填口径）
+ *  08 四部位全自填（最长「自填」组合）
+ *  09 轻度 NSFW + 只换脸
+ * 10 中度 NSFW + 换姿势（姿势单独参考图）
+ * 11 非人物纯复刻
+ * 12 非人物 + 修改要求
+ * 13 P14 混合：脸自填 / 身材单独参考图 / 服装自填 / 姿势原图 / 中度 NSFW
  *
- * 覆盖了什么（12 组正好铺满需要断言的语义面）：
- *  1. 复刻基线（不换人 + B1）
- *  2. 只换衣（不换人 + B2）→ 参考图编号应为 1，角色=服装
- *  3. 只换脸（A1 + B1）→ 编号 1，角色=面部
- *  4. 换脸 + 换衣（A1 + B2）→ 面部 1 / 服装 2
- *  5. 换脸 + 身材、姿态按原图（A2 + C1）
- *  6. 换脸 + 身材 + 姿态跟参考图（A2 + C2）→ 面部 1 / 姿态 2
- *  7. 三项都换（A2 + C2 + B2）→ 面部 1 / 服装 2 / 姿态 3
- *  8. 整身换人（A3）→ 编号 1，角色=人物（脸/身形/姿态同源）
- *  9. 服装自填（B3）
- * 10. 姿态自填（A2 + C3）
- * 11. 锁定 + 建议卡 + NSFW L2（L2 层最长的一种组合）
- * 12. 方言 Gemini（验证方言块与 L5 目标模型行）
- *
- * 方言 Qwen 不入快照，改由 `rules-check` 的字面断言覆盖（见 dialect 段）。
+ * 固定文本里的用户自填只用短句；12 条口径本身由 rules-check 逐条断言。
  */
 
-/** 默认锁定维度，与 `persist.ts` 的 `DEFAULT_LOCKS` 一致（2026-11-18 起默认全锁 6 项）。 */
-const DEFAULT_LOCKS = ['构图', '光线', '服装', '姿态', '背景', '色调']
+function part(source, text = '', ownRef = false) {
+  return { source, text, ownRef }
+}
 
-/** 一组固定参数。 */
-function base(overrides = {}) {
+/** 人物参数（未给部位 = 原图）。 */
+function person(parts = {}, nsfw = '') {
   return {
-    person: 'none',
-    clothing: 'B1',
-    pose: 'C1',
-    redraw: 'D1',
-    lockStrength: 'strong',
-    locks: [...DEFAULT_LOCKS],
-    nsfw: '',
-    dialect: 'gpt',
-    ...overrides,
+    subject: 'person',
+    parts: {
+      face: parts.face ?? part('original'),
+      body: parts.body ?? part('original'),
+      clothing: parts.clothing ?? part('original'),
+      pose: parts.pose ?? part('original'),
+    },
+    modifyText: '',
+    nsfw,
   }
 }
 
-/** 12 组快照用例（`name` 即快照文件名，顺序即执行顺序）。 */
-export const CASES = [
-  {
-    name: '00-default',
-    note: '面板默认档（2026-11-18）：只换脸 + 服装原图 + 重绘保守 + 锁脸强 + 全锁 6 项',
-    options: base({ person: 'A1' }),
-  },
-  {
-    name: '01-none-b1-gpt',
-    note: '复刻基线：不换人 + 服装原图，提示词不该出现「参考图 N」',
-    options: base(),
-  },
-  {
-    name: '02-none-b2-gpt',
-    note: '只换衣：分工表 1 张，编号 1 = 服装',
-    options: base({ clothing: 'B2', clothingText: '' }),
-  },
-  {
-    name: '03-a1-b1-gpt',
-    note: '只换脸：分工表 1 张，编号 1 = 面部',
-    options: base({ person: 'A1' }),
-  },
-  {
-    name: '04-a1-b2-gpt',
-    note: '换脸 + 换衣：面部 1 / 服装 2',
-    options: base({ person: 'A1', clothing: 'B2' }),
-  },
-  {
-    name: '05-a2-c1-gpt',
-    note: '换脸 + 身材，姿态按原图',
-    options: base({ person: 'A2', pose: 'C1' }),
-  },
-  {
-    name: '06-a2-c2-gpt',
-    note: '换脸 + 身材 + 姿态跟参考图：面部 1 / 姿态 2',
-    options: base({ person: 'A2', pose: 'C2' }),
-  },
-  {
-    name: '07-a2-c2-b2-gpt',
-    note: '三项都换：面部 1 / 服装 2 / 姿态 3',
-    options: base({ person: 'A2', pose: 'C2', clothing: 'B2' }),
-  },
-  {
-    name: '08-a3-gpt',
-    note: '整身换人：只 1 张人物图（脸/身形/姿态同源）',
-    options: base({ person: 'A3', pose: 'C1' }),
-  },
-  {
-    name: '09-b3-text-gpt',
-    note: '服装自填：FREE 维度，不占参考图编号',
-    options: base({ clothing: 'B3', clothingText: '米白细针织长袖圆领，下摆及髋，面料微垂、无图案' }),
-  },
-  {
-    name: '10-a2-c3-gpt',
-    note: '姿态自填：FREE 维度，不占参考图编号',
-    options: base({
-      person: 'A2',
-      pose: 'C3',
-      poseText: '重心落左脚，躯干侧 45°，双臂自然垂落，看向镜头',
-    }),
-  },
-  {
-    name: '11-a1-b1-locks-cards-nsfw-l2',
-    note: '锁定 + 建议卡 + NSFW L2：L2 层最长组合',
-    options: base({
-      person: 'A1',
-      redraw: 'D3',
-      locks: ['构图', '光线', '服装', '背景'],
-      cards: [
-        { name: '暖阳胶感', why: '暖调窗光加细颗粒', fragment: '暖调自然光自左侧 45° 斜入，低对比高明度' },
-        { name: '雾中逆光', why: '逆光勾边加空气尘雾', fragment: '强逆光自背后高处打入，薄雾形成体积光' },
-      ],
-      extra: '保持五官不变，皮肤保留真实纹理',
-      nsfw: 'L2',
-    }),
-  },
-  {
-    name: '12-a1-b2-gemini',
-    note: '方言 Gemini：验证方言块与 L5 目标模型行',
-    options: base({ person: 'A1', clothing: 'B2', dialect: 'gemini' }),
-  },
-]
+/** 非人物参数。 */
+function other(modifyText = '') {
+  return {
+    subject: 'other',
+    parts: {
+      face: part('original'),
+      body: part('original'),
+      clothing: part('original'),
+      pose: part('original'),
+    },
+    modifyText,
+    nsfw: '',
+  }
+}
 
-export { DEFAULT_LOCKS }
+export const CASES = [
+  { name: '00-default', note: '默认：人物 + 四部位保留原图 + NSFW 不处理', options: person() },
+  { name: '01-face-ref', note: '只换脸：1 张参考图 = 主参考图（脸）', options: person({ face: part('reference') }) },
+  { name: '02-face-clothing-shared', note: '换脸 + 换服装（共用主参考图 1）——设计稿核心样例', options: person({ face: part('reference'), clothing: part('reference') }) },
+  { name: '03-clothing-own-ref', note: '换脸 + 换服装（服装勾单独参考图）：1 主参考图（脸） / 2 服装参考图', options: person({ face: part('reference'), clothing: part('reference', '', true) }) },
+  { name: '04-all-ref', note: '四部位全参考图：1 主参考图（脸·服装） / 2 身材参考图 / 3 姿势参考图', options: person({ face: part('reference'), body: part('reference', '', true), clothing: part('reference'), pose: part('reference', '', true) }) },
+  { name: '05-clothing-only-ref', note: '只换服装：没有脸，参考图 1 = 服装参考图；无锁脸/无身份锁', options: person({ clothing: part('reference') }) },
+  { name: '06-own-refs-no-main', note: '没人用主参考图：服装单独 = 参考图 1，姿势单独 = 参考图 2', options: person({ clothing: part('reference', '', true), pose: part('reference', '', true) }) },
+  { name: '07-face-text', note: '换脸自填：无参考图计划、不发锁脸句、按用户意图扩写', options: person({ face: part('text', '鹅蛋脸、高鼻梁、冷白皮、锁骨发') }) },
+  { name: '08-all-text', note: '四部位全自填：最长自填组合（无参考图）', options: person({ face: part('text', '鹅蛋脸'), body: part('text', '高挑匀称'), clothing: part('text', '白衬衫'), pose: part('text', '侧身站立') }) },
+  { name: '09-nsfw-mild', note: '轻度 NSFW + 只换脸：沿用旧 L1 口径', options: person({ face: part('reference') }, 'mild') },
+  { name: '10-nsfw-moderate-pose-ref', note: '中度 NSFW + 换姿势（单独参考图）：中等长度 NSFW 组合', options: person({ pose: part('reference', '', true) }, 'moderate') },
+  { name: '11-other-copy', note: '非人物纯复刻：无参考图句、无四部位口径、无 NSFW', options: other() },
+  { name: '12-other-modify', note: '非人物 + 修改要求：只改点到部分，其余照原图', options: other('改成油画风格，背景换成海边黄昏，主色调压成暖橙') },
+  { name: '13-mixed-own-text', note: 'P14 混合：脸自填 / 身材单独参考图 / 服装自填 / 姿势原图 / 中度 NSFW', options: person({ face: part('text', '鹅蛋脸、高鼻梁'), body: part('reference', '', true), clothing: part('text', '米白针织衫') }, 'moderate') },
+]

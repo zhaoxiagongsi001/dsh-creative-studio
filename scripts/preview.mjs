@@ -62,6 +62,26 @@ globalThis.document = {
 let loaded = null
 globalThis.window = { __ModuleLoader__: { load(record) { loaded = record } } }
 
+/**
+ * UI 审查用：`DSH_PREVIEW_OPTIONS` 可以塞一份新参数 JSON，渲染出任意状态（例如
+ * 换脸+换服装都选参考图、或非人物带修改要求）。不设 = 默认状态。
+ * 键名与 `src/client/reverse-ui.ts` 的 REVERSE_OPTIONS_KEY 一致。
+ */
+const previewOptionsRaw = process.env.DSH_PREVIEW_OPTIONS
+const previewStore = new Map()
+if (previewOptionsRaw !== undefined && previewOptionsRaw !== '') {
+  previewStore.set('dsh-creative.reverse.options.v2', previewOptionsRaw)
+}
+Object.defineProperty(globalThis, 'localStorage', {
+  configurable: true,
+  value: {
+    getItem: (key) => previewStore.get(key) ?? null,
+    setItem: (key, value) => { previewStore.set(key, String(value)) },
+    removeItem: (key) => { previewStore.delete(key) },
+  },
+})
+if (previewOptionsRaw !== undefined) console.log(`preview options seeded: ${previewOptionsRaw.slice(0, 160)}${previewOptionsRaw.length > 160 ? '…' : ''}`)
+
 const bundleSource = readFileSync(path.join(root, 'lib', 'client.js'), 'utf8')
 new Function('window', 'document', bundleSource)(globalThis.window, globalThis.document)
 

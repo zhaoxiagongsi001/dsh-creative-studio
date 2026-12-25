@@ -181,24 +181,39 @@ checkContains(panel, '反推参数', '右栏有「反推参数」带（v2 要求
 checkContains(panel, '模型检测中', '参数带显示当前聊天模型探测状态')
 checkContains(panel, '模型检测中', '首帧处于模型探测中（不会伪造模型名）')
 checkNotContains(panel, 'opencode-go', '界面不出现硬编码兜底模型名')
-// M4：换人/服装/姿态/重绘四组互斥档位 + 锁脸
-checkContains(panel, 'A1 只换脸', '参数带：换人 A1 档')
-checkContains(panel, 'A2 换脸+身材', '参数带：换人 A2 档')
-checkContains(panel, 'A3 全身含姿态', '参数带：换人 A3 档')
-checkContains(panel, 'B1 保留原图', '参数带：服装 B1 档')
-checkContains(panel, 'B2 跟参考图', '参数带：服装 B2 档')
-checkContains(panel, 'B3 自填', '参数带：服装 B3 档')
-checkContains(panel, 'C1 保持原图', '参数带：姿态 C1 档')
-checkContains(panel, 'D1 保守', '参数带：重绘 D1 档')
-checkContains(panel, 'D2 平衡', '参数带：重绘 D2 档')
-// 2026-11-08：老板拍板「图生文的参考图不带进文生图」，这个开关一起删掉。
-// 断言它真的从界面上消失 —— 留着按钮却不再起作用比没有更难查。
+// 2026-12-19 重构：主体手动二选一 → 人物四部位各自三选一（保留原图 / 参考图 / 自填）+ NSFW 三档。
+checkContains(panel, '>主体<', '参数带：主体行存在')
+checkContains(panel, '>人物</button>', '参数带：主体可选「人物」')
+checkContains(panel, '>非人物</button>', '参数带：主体可选「非人物」')
+checkContains(panel, '>换脸<', '参数带：换脸行')
+checkContains(panel, '>换身材<', '参数带：换身材行')
+checkContains(panel, '>换服装<', '参数带：换服装行')
+checkContains(panel, '>换姿势<', '参数带：换姿势行')
+checkContains(panel, '>保留原图</button>', '参数带：来源有「保留原图」')
+checkContains(panel, '>参考图</button>', '参数带：来源有「参考图」')
+checkContains(panel, '>自填</button>', '参数带：来源有「自填」')
+checkContains(panel, '>NSFW<', '参数带：NSFW 行存在')
+checkContains(panel, '>不处理</button>', '参数带：NSFW 默认档「不处理」')
+checkContains(panel, '>轻度</button>', '参数带：NSFW 有「轻度」')
+checkContains(panel, '>中度</button>', '参数带：NSFW 有「中度」')
+checkContains(panel, '不需要贴参考图', '参数带：默认明确写「不需要贴参考图」')
+// 旧档位一个都不能剩（老板 2026-12-19：「全部重构，只保留新要求」）。
+checkNotContains(panel, 'A1 只换脸', '旧档位已删：换人 A1')
+checkNotContains(panel, 'A2 换脸+身材', '旧档位已删：换人 A2')
+checkNotContains(panel, 'A3 全身含姿态', '旧档位已删：换人 A3')
+checkNotContains(panel, 'B1 保留原图', '旧档位已删：服装 B1')
+checkNotContains(panel, 'B2 跟参考图', '旧档位已删：服装 B2')
+checkNotContains(panel, 'B3 自填', '旧档位已删：服装 B3')
+checkNotContains(panel, 'C1 保持原图', '旧档位已删：姿态 C1')
+checkNotContains(panel, 'D1 保守', '旧档位已删：重绘 D1')
+checkNotContains(panel, 'D2 平衡', '旧档位已删：重绘 D2')
+checkNotContains(panel, '全部档位说明', '旧「全部档位说明」入口已删')
+checkNotContains(panel, '参数影响', '旧「参数影响」常驻条已删')
+checkNotContains(panel, '锁脸', '旧「锁脸强度」已删')
+checkNotContains(panel, '锁定', '旧「锁定维度」已删')
+checkNotContains(panel, '追加要求', '旧「追加要求」已删')
+checkNotContains(panel, '方言', '旧「方言」选择器已删')
 checkNotContains(panel, '生图时带原图', '参数带不再有「生图时带原图」开关（2026-11-08 删除）')
-checkContains(panel, '锁定', '参数带有锁定组')
-checkContains(panel, 'NSFW', '参数带有 NSFW 组')
-// 2026-11-18 起默认是 A1 只换脸，但锁脸强度收在「高级」里、默认收起 → 首帧不渲染该行。
-// 用标签元素形式判定（'锁脸' 三个字也会出现在 D3 的提示文案里，不能直接查字符串）
-checkNotContains(panel, '>锁脸<', '高级收起时锁脸强度组不渲染')
 checkContains(panel, '提示词', '提示词区标题存在（单版，已按老板要求下线三版 tab）')
 checkNotContains(panel, '精简版', '不再出现三版 tab 的「精简版」（2026-11-07 下线）')
 checkContains(panel, '还没有提示词', '未反推时提示词区为空态')
@@ -418,18 +433,13 @@ check(
   '反推：动作条排在按钮行之后（左栏在上、右栏在下）',
 )
 
-// 2026-11-16 老板截图 ②：参数影响常驻说明条 + 全部档位说明入口。
-const notesAt = reversePane.indexOf('data-act="param-notes"')
-check(notesAt >= 0, '参数说明：常驻条存在')
-check(
-  notesAt >= 0 && reversePane.slice(notesAt, notesAt + 800).includes('参数影响'),
-  '参数说明：常驻条标题是「参数影响」',
-)
-checkContains(reversePane, '全部档位说明', '参数说明：有「全部档位说明」入口')
-checkContains(reversePane, '收起', '参数说明：有「收起」（可以给提示词让高度）')
-// 2026-11-18 起默认档是「只换脸」→ 生图要贴 1 张面部图，常驻条第一行应当是这张图的分工，
-// 而不是「全默认」那句合成说明（合成说明只在没有任何偏离项、也没有参考图时兜底）。
-checkContains(reversePane, '生图需贴 1 张参考图：1 面部', '参数说明：默认态先说参考图要贴几张（只换脸 → 1 张面部）')
+// 2026-12-19 重构：旧的「参数影响」常驻条 / 「全部档位说明」弹层随旧档位一起删除。
+// 参数带底部只留一行参考图提示（与生图槽位、最终提示词分工表同源）。
+checkNotContains(reversePane, 'data-act="param-notes"', '旧「参数影响」常驻条已删')
+checkNotContains(reversePane, '全部档位说明', '旧「全部档位说明」弹层入口已删')
+const hintAt = reversePane.indexOf('data-act="reference-hint"')
+check(hintAt >= 0, '参考图提示条存在')
+checkContains(reversePane, '不需要贴参考图', '默认（四部位都保留原图）时明确写「不需要贴参考图」')
 
 // 纯函数：六段解析（模型按格式输出 → 结构化；不按格式 → 原样兜底）
 const six = [
@@ -461,64 +471,176 @@ check('aspectOf：3:4', clientExports.aspectOf(1536, 2048) === '3:4')
 check('aspectOf：16:9', clientExports.aspectOf(1920, 1080) === '16:9')
 check('aspectOf：非法尺寸回退', clientExports.aspectOf(0, 0) === '—')
 
-// 锁定维度默认值与旧插件一致（老板没提过要改）
-check('默认锁 6 个维度（2026-11-18 改默认全锁）', clientExports.DEFAULT_LOCKS.length === 6, clientExports.DEFAULT_LOCKS.join('、'))
-check('六维定义齐全', clientExports.LOCK_DIMENSIONS.length === 6)
+// 2026-12-19 重构：旧「高级」折叠（锁脸强度 / 锁定维度）与旧上传槽一起删掉；
+// NSFW 仍在首屏，且只在人物模式出现。
+checkNotContains(reversePane, 'data-act="advanced"', '旧「高级」折叠行已删')
+checkNotContains(reversePane, '服饰图', '反推不再有「服饰图」上传槽（2026-11-16 删除）')
+checkNotContains(reversePane, '姿态图', '反推不再有「姿态图」上传槽（2026-11-16 删除）')
+checkContains(reversePane, '>NSFW<', 'NSFW 仍在首屏')
+checkNotContains(reversePane, '>修改要求<', '人物模式不渲染非人物的「修改要求」')
 
-// ------------------------------------------------------------------ 批二：高级折叠（需求 §6.1 / Q4A）
+// --------------------------------------------- 新参数模型 / 参考图计划（2026-12-19 重构）
 //
-// 老板 2026-11-16 拍板：锁脸强度 + 锁定维度收进「高级」，默认收起。
-// 断言两件事：折叠行在、收起时里面那两行真的不渲染（不是 display:none 藏起来）。
-checkContains(reversePane, 'data-act="advanced"', '反推：有「高级」折叠行')
-checkContains(reversePane, '高级', '反推：折叠行文字')
-checkContains(reversePane, '锁脸 强 · 锁 6 项', '反推：收起时也显示现状摘要')
-checkNotContains(reversePane, 'data-act="advanced-body"', '反推：高级默认收起（内部行不渲染）')
-checkContains(reversePane, '>NSFW<', '反推：NSFW 仍在首屏')
-checkNotContains(reversePane, '服饰图', '反推：不再有「服饰图」上传槽（2026-11-16 删除）')
-checkNotContains(reversePane, '姿态图', '反推：不再有「姿态图」上传槽（2026-11-16 删除）')
-
-// ------------------------------------------------------- 建议卡行（2026-11-22 修）
-//
-// 老板当天两条：①「＋7」点不开 —— 人像套 12 张里后 7 张在界面上永远选不到；
-// ② 启动别预勾卡，需要时他自己勾。断言落在源码与 CSS 上：卡片库是异步拉的，
-// 静态渲染那一行还是「卡片库加载中…」，抓不到真按钮。
+// 「图 → 词」的新参数只有两件事：手动选主体；人物时四部位各自选来源（保留原图/参考图/自填），
+// 身材/服装/姿势可勾「单独参考图」；另加 NSFW 三档；非人物只有一条修改要求。
+// 参考图编号只由 plan.ts 一处定义 —— 界面底部提示、提示词分工表、生图槽位都从它来。
 {
-  const reverseSrc = readFileSync(path.join(root, 'src', 'client', 'ReversePane.tsx'), 'utf8')
-  const runnerSrc = readFileSync(path.join(root, 'src', 'client', 'reverse-runner.ts'), 'utf8')
-  const reverseCssSrc = readFileSync(path.join(root, 'src', 'client', 'reverse.module.css'), 'utf8')
-  /** 人像套那样的 12 张卡（折叠后 7 张要能展开出来）。 */
-  const group12 = Array.from({ length: 12 }, (_, index) => ({ id: `c${index}`, name: `卡${index}`, why: '' }))
+  const {
+    defaultReverseOptions, coerceReverseOptions, planReferences, referencePlanLines,
+    referenceHintText, emptyTextParts, changedCount, optionsEquivalent,
+  } = clientExports
+  const defaults = defaultReverseOptions()
+  check(
+    '新默认：人物 + 四部位保留原图 + NSFW 不处理',
+    defaults.subject === 'person' && defaults.nsfw === '' && defaults.modifyText === ''
+      && ['face', 'body', 'clothing', 'pose'].every((id) => defaults.parts[id].source === 'original'),
+    JSON.stringify(defaults),
+  )
+  const legacy = coerceReverseOptions({ person: 'A2', clothing: 'B2', pose: 'C2', dialect: 'gemini', nsfw: 'L2' })
+  check('选项收敛：旧档位字段被忽略，回新默认', JSON.stringify(legacy) === JSON.stringify(defaults), JSON.stringify(legacy))
 
-  check('建议：折叠只露前 5 张（CARD_PREVIEW）',
-    clientExports.CARD_PREVIEW === 5
-    && clientExports.visibleSuggestedCards(group12, [], false).length === 5)
-  check('建议：「＋N」的可点按钮在（点了展开、再点收起）',
-    /onClick=\{\(\) => setCardsExpanded\(\(open\) => !open\)\}/u.test(reverseSrc)
-    && /cardsExpanded \? '收起' : `＋\$\{moreCount\}`/u.test(reverseSrc))
-  const collapsedWithPick = clientExports.visibleSuggestedCards(group12, [{ name: '卡9' }], false)
-  check('建议：折叠时已勾选的卡也露出来（勾了就得看得见、取消得掉）',
-    collapsedWithPick.length === 6 && collapsedWithPick.some((card) => card.name === '卡9'))
-  check('建议：展开 = 全套 12 张；折叠时「＋N」= 没露出的 12-5=7',
-    clientExports.visibleSuggestedCards(group12, [], true).length === 12
-    && group12.length - clientExports.visibleSuggestedCards(group12, [], false).length === 7)
-  check('建议：换套组时收起展开态（＋N 是另一套的数字）',
-    /setCardsExpanded\(false\)/u.test(reverseSrc))
-  check('建议：「＋N」用虚线边区分「动作」与「选项」',
-    /\.ccMore \{[^}]*border-style:\s*dashed/u.test(reverseCssSrc))
-  check('建议：不再自动勾选推荐卡（2026-11-22 老板要求）',
-    !/consumePendingCards|pendingCards\(\)/u.test(reverseSrc) && !/consumePendingCards|pendingCards\(\)/u.test(runnerSrc))
+  const shared = coerceReverseOptions({
+    subject: 'person',
+    parts: { face: { source: 'reference' }, body: { source: 'original' }, clothing: { source: 'reference' }, pose: { source: 'original' } },
+  })
+  const planShared = planReferences(shared)
+  check(
+    '参考图计划：脸 + 服装都用参考图 → 共用主参考图 1 张',
+    planShared.length === 1 && planShared[0].index === 1 && planShared[0].kind === 'shared' && planShared[0].parts.join(',') === 'face,clothing',
+    JSON.stringify(planShared),
+  )
+  check(
+    '参考图提示：1 主参考图（脸·服装）',
+    referenceHintText(planShared) === '生图需贴 1 张参考图：1 主参考图（脸·服装）',
+    referenceHintText(planShared),
+  )
+  check(
+    'L1 分工表两行（照抄格式）',
+    referencePlanLines(planShared).join('\n') === '本次生图会提供 1 张参考图：\n· 参考图 1 = 主参考图（脸、服装取自它；不取图中其他内容）',
+    referencePlanLines(planShared).join('\n'),
+  )
+
+  const ownOnly = coerceReverseOptions({
+    subject: 'person',
+    parts: { face: { source: 'original' }, body: { source: 'reference', ownRef: true }, clothing: { source: 'original' }, pose: { source: 'reference', ownRef: true } },
+  })
+  const planOwn = planReferences(ownOnly)
+  check(
+    '参考图计划：没人用主参考图 → 不占位，单独图从 1 起连续编号（身材 1、姿势 2）',
+    planOwn.length === 2 && planOwn[0].index === 1 && planOwn[0].part === 'body' && planOwn[1].index === 2 && planOwn[1].part === 'pose',
+    JSON.stringify(planOwn),
+  )
+  check(
+    '参考图提示：身材参考图 / 姿势参考图',
+    referenceHintText(planOwn) === '生图需贴 2 张参考图：1 身材参考图 · 2 姿势参考图',
+    referenceHintText(planOwn),
+  )
+
+  const multi = coerceReverseOptions({
+    subject: 'person',
+    parts: { face: { source: 'reference' }, body: { source: 'reference', ownRef: true }, clothing: { source: 'reference' }, pose: { source: 'reference', ownRef: true } },
+  })
+  const planMulti = planReferences(multi)
+  check(
+    '参考图计划：主参考图在前，单独图按 身材→服装→姿势 连续编号（1 主 / 2 身材 / 3 姿势）',
+    planMulti.map((entry) => `${entry.index}:${entry.kind}:${entry.parts.join('+')}`).join('|') === '1:shared:face+clothing|2:own:body|3:own:pose',
+    JSON.stringify(planMulti),
+  )
+  check(
+    '脸没有单独参考图：face 的 ownRef 被忽略',
+    planReferences(coerceReverseOptions({ subject: 'person', parts: { face: { source: 'reference', ownRef: true } } }))[0].kind === 'shared',
+  )
+  check(
+    '最多 4 张：四部位都用单独参考图时也只编 1–4（主参考图不占位）',
+    planReferences(coerceReverseOptions({
+      subject: 'person',
+      parts: {
+        face: { source: 'original' }, body: { source: 'reference', ownRef: true },
+        clothing: { source: 'reference', ownRef: true }, pose: { source: 'reference', ownRef: true },
+      },
+    })).map((entry) => `${entry.index}:${entry.part}`).join('|') === '1:body|2:clothing|3:pose',
+  )
+
+  const nonPerson = coerceReverseOptions({ subject: 'other', modifyText: '改成油画风格', parts: { face: { source: 'reference' } }, nsfw: 'moderate' })
+  check('非人物：不产生参考图计划', planReferences(nonPerson).length === 0)
+  check('空计划提示：不需要贴参考图', referenceHintText([]) === '不需要贴参考图')
+  check('空计划分工表：空数组（提示词里不写参考图句）', referencePlanLines([]).length === 0)
+  check('自填为空会被拦下', emptyTextParts(coerceReverseOptions({ subject: 'person', parts: { face: { source: 'text', text: '  ' } } })).join(',') === 'face')
+  check('非人物不拦四部位（不参与）', emptyTextParts(nonPerson).length === 0)
+  check(
+    '已改计数：默认 0；非人物有修改要求算 1；NSFW 偏离算 1',
+    changedCount(defaults) === 0 && changedCount(nonPerson) === 1 && changedCount({ ...defaults, nsfw: 'mild' }) === 1,
+  )
+
+  check('参数等价：新默认 vs 新默认', optionsEquivalent(defaults, defaultReverseOptions()) === true)
+  check('参数等价：改 NSFW 算不同', optionsEquivalent(defaults, { ...defaults, nsfw: 'mild' }) === false)
+  check('参数等价：非人物改修改要求算不同', optionsEquivalent(nonPerson, { ...nonPerson, modifyText: '再亮一点' }) === false)
+  check(
+    '参数等价：非人物下四部位 / NSFW 的残留值不算差异',
+    optionsEquivalent(nonPerson, { ...nonPerson, nsfw: 'mild', parts: { ...nonPerson.parts, face: { source: 'text', text: 'x', ownRef: false } } }) === true,
+  )
+  check('参数等价：没有快照按等价处理', optionsEquivalent(undefined, defaults) === true)
+  check('参数等价：旧形状的 run.options 不抛错、且判为不同（旧结果要标「上一次的」）', optionsEquivalent({ person: 'A2', nsfw: 'L1' }, defaults) === false)
+
+  // 换一套参数再做 SSR：确认新 UI 的几个关键状态真的能渲染出来（纯静态，不点按钮）。
+  const store = new Map()
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (key) => store.get(key) ?? null,
+      setItem: (key, value) => { store.set(key, String(value)) },
+      removeItem: (key) => { store.delete(key) },
+    },
+  })
+  const renderWithOptions = (options, label) => {
+    store.set('dsh-creative.reverse.options.v2', JSON.stringify(options))
+    return render(h(clientExports.ReversePane, { onUsePrompt: () => {} }), label)
+  }
+
+  const sharedPane = renderWithOptions(shared, 'ReversePane（换脸+换服装共用参考图）')
+  checkContains(sharedPane, '单独参考图', '参考图 UI：身材/服装/姿势来源=参考图 时出现「单独参考图」勾选')
+  checkContains(sharedPane, '参考图 1', '参考图 UI：共用时各部位都标「参考图 1」')
+  checkContains(sharedPane, '已改 2 项', '参考图 UI：已改计数 = 2')
+  checkContains(sharedPane, '生图需贴 1 张参考图：1 主参考图（脸·服装）', '参考图 UI：底部提示与 plan.ts 同源')
+  checkContains(sharedPane, 'aria-pressed="true"', '参考图 UI：选中的分段按钮有 aria-pressed')
+
+  const ownPane = renderWithOptions(multi, 'ReversePane（多张单独参考图）')
+  checkContains(ownPane, '生图需贴 3 张参考图：1 主参考图（脸·服装） · 2 身材参考图 · 3 姿势参考图', '参考图 UI：主参考图 + 单独图连续编号的提示')
+  check(ownPane.includes('type="checkbox"') && ownPane.includes('checked=""'), '参考图 UI：单独参考图勾选框（checked）是真 checkbox')
+
+  const textPane = renderWithOptions({
+    subject: 'person',
+    parts: { face: { source: 'text', text: '' }, body: { source: 'original' }, clothing: { source: 'original' }, pose: { source: 'original' } },
+  }, 'ReversePane（自填为空）')
+  checkContains(textPane, '写一句描述，才能反推', '自填 UI：空文本时行内提示「写一句描述，才能反推」')
+  checkContains(textPane, '例如：鹅蛋脸、高鼻梁、冷白皮、锁骨发', '自填 UI：输入框有部位占位示例')
+
+  const bandOf = (html) => {
+    const start = html.indexOf('data-act="reverse-params"')
+    const end = html.indexOf('data-act="prompt-actions"')
+    return start >= 0 ? html.slice(start, end > start ? end : start + 9000) : ''
+  }
+  const otherPane = renderWithOptions(nonPerson, 'ReversePane（非人物）')
+  const otherBand = bandOf(otherPane)
+  checkContains(otherBand, '>修改要求<', '非人物 UI：「修改要求」标签不折行（渲染为完整标签）')
+  checkContains(otherBand, '改成油画风格', '非人物 UI：修改要求回显用户文本')
+  checkNotContains(otherBand, '>NSFW<', '非人物 UI：不显示 NSFW（只有人物模式才有）')
+  checkNotContains(otherBand, '换脸', '非人物 UI：不显示人物四部位')
+  checkNotContains(otherBand, 'data-act="reference-hint"', '非人物 UI：不显示参考图提示条')
+  checkNotContains(otherBand, '生图需贴', '非人物 UI：不出现「生图需贴 N 张参考图」句')
+  checkContains(otherBand, '已改 1 项', '非人物 UI：有修改要求时计数 1')
 }
 
 // ------------------------------------------------------------------ 批二：生图参考图槽角色标签（需求 FR-7.3 / §6.3）
 //
-// 反推交接过来 referenceSlots 时，槽位要标「1 面部 / 2 服装」，并给出一行分工说明。
-// 这两处与提示词开头的分工表同源（Δ.referencePlan），断言 6 就是比对它们一致。
+// 反推交接过来 referenceSlots 时（新模型：主参考图 + 服装单独参考图），槽位要标
+// 「1 主参考图（脸） / 2 服装参考图」，并给出一行分工说明。这两处与提示词开头的分工表同源。
 const slotsComposer = render(h(clientExports.Composer, {
   prompt: '测试提示词',
   onPromptChange: () => {},
   references: [
-    { id: 'ref-1', name: '面部.png', dataUrl: 'data:image/png;base64,AAAA' },
-    { id: 'ref-2', name: '服装.png', dataUrl: 'data:image/png;base64,BBBB' },
+    { id: 'ref-1', name: '主参考图（脸）.png', dataUrl: 'data:image/png;base64,AAAA' },
+    { id: 'ref-2', name: '服装参考图.png', dataUrl: 'data:image/png;base64,BBBB' },
   ],
   onAddReference: () => {},
   onRemoveReference: () => {},
@@ -537,20 +659,45 @@ const slotsComposer = render(h(clientExports.Composer, {
   canUndo: false,
   onUndo: () => {},
   referenceSlots: [
-    { index: 1, role: 'face', label: '面部', needFullBody: false },
-    { index: 2, role: 'clothing', label: '服装', needFullBody: false },
+    { index: 1, role: 'shared', label: '主参考图（脸）', parts: ['face'] },
+    { index: 2, role: 'own', label: '服装参考图', parts: ['clothing'] },
   ],
-}), 'Composer（带参考图角色标签）')
+}), 'Composer（带参考图槽位标签）')
 checkContains(slotsComposer, '这条提示词要求 2 张参考图', '生图：分工说明行出现')
-checkContains(slotsComposer, '1 面部 · 2 服装', '生图：分工说明写明编号与角色')
-checkContains(slotsComposer, '1 面部', '生图：第 1 张槽标「1 面部」')
-checkContains(slotsComposer, '2 服装', '生图：第 2 张槽标「2 服装」')
+checkContains(slotsComposer, '1 主参考图（脸） · 2 服装参考图', '生图：分工说明写明编号与角色（新标签）')
+checkContains(slotsComposer, '1 主参考图（脸）', '生图：第 1 张槽标「1 主参考图（脸）」')
+checkContains(slotsComposer, '2 服装参考图', '生图：第 2 张槽标「2 服装参考图」')
+// 旧归档的 face / clothing 槽位标签仍能读出来（只做显示，不重新编号）。
+const legacySlotsComposer = render(h(clientExports.Composer, {
+  prompt: '测试提示词',
+  onPromptChange: () => {},
+  references: [],
+  onAddReference: () => {},
+  onRemoveReference: () => {},
+  params: { aspectRatio: '16:9', resolution: '1K', count: '1', quality: '高' },
+  onParamChange: () => {},
+  model: { id: 'test/model', label: '测试模型', supportsReferences: true, references: { min: 0, max: 4 } },
+  running: false,
+  notConfigured: false,
+  onGenerate: () => {},
+  onCancel: () => {},
+  onOpenModelPicker: () => {},
+  onOpenConfig: () => {},
+  lastSeconds: undefined,
+  onOptimize: () => {},
+  optimizing: false,
+  canUndo: false,
+  onUndo: () => {},
+  referenceSlots: [{ index: 1, role: 'face', label: '面部', needFullBody: true }],
+}), 'Composer（旧归档槽位标签）')
+checkContains(legacySlotsComposer, '1 面部', '生图：旧归档「面部」标签仍可读')
+checkContains(legacySlotsComposer, '标「人物」的那张要能看清全身', '生图：旧归档全身提示不被误删（仅旧标签出现）')
 
 // 只贴了 1 张、提示词要 2 张时：按钮上直接写还差几张（需求 §6.3）。
 const slotsPartial = render(h(clientExports.Composer, {
   prompt: '测试提示词',
   onPromptChange: () => {},
-  references: [{ id: 'ref-1', name: '面部.png', dataUrl: 'data:image/png;base64,AAAA' }],
+  references: [{ id: 'ref-1', name: '主参考图（脸）.png', dataUrl: 'data:image/png;base64,AAAA' }],
   onAddReference: () => {},
   onRemoveReference: () => {},
   params: { aspectRatio: '16:9', resolution: '1K', count: '1', quality: '高' },
@@ -568,8 +715,8 @@ const slotsPartial = render(h(clientExports.Composer, {
   canUndo: false,
   onUndo: () => {},
   referenceSlots: [
-    { index: 1, role: 'face', label: '面部', needFullBody: false },
-    { index: 2, role: 'clothing', label: '服装', needFullBody: false },
+    { index: 1, role: 'shared', label: '主参考图（脸）', parts: ['face'] },
+    { index: 2, role: 'own', label: '服装参考图', parts: ['clothing'] },
   ],
 }), 'Composer（只贴了 1 张）')
 checkContains(slotsPartial, '加参考图（还差 1 张）', '生图：未满时按钮写还差几张')
@@ -935,24 +1082,6 @@ if (typeof planConfigConflicts === 'function') {
   )
 }
 
-// ---------------------------------------------------------- 参数快照判定（2026-12-01 P2-R4）
-
-const { optionsEquivalent } = clientExports
-if (typeof optionsEquivalent === 'function') {
-  /*
-   * 结果与参数绑定：改了参数却不重反推时，界面要能说「正文是上一次的」。
-   * 比较必须容忍顺序差异（锁的勾选顺序、卡片的勾选顺序都不该算改动），
-   * 但方言/锁定维度这种真的会改提示词的东西必须算不同。
-   */
-  const base = {
-    person: 'A2', clothing: 'B1', pose: 'C1', redraw: 'D2', lockStrength: 'medium',
-    nsfw: '', dialect: 'gpt', locks: ['构图', '光线'], cards: [],
-  }
-  check('参数等价：同值（锁的勾选顺序不同也算同）', optionsEquivalent({ ...base, locks: ['光线', '构图'] }, base) === true)
-  check('参数等价：改方言算不同', optionsEquivalent({ ...base, dialect: 'gemini' }, base) === false)
-  check('参数等价：旧存档没有快照时按等价处理', optionsEquivalent(undefined, base) === true)
-  check('参数等价：撤下一个锁定维度算不同', optionsEquivalent({ ...base, locks: ['构图'] }, base) === false)
-}
 
 // ---------------------------------------------------------------------- 汇总
 

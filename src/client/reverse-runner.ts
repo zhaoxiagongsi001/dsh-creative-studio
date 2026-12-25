@@ -211,12 +211,14 @@ export function startReverse(images: ReverseImages, options: ReverseOptions): vo
           routeSource: result.routeSource ?? '',
           elapsedMs: result.elapsedMs ?? Date.now() - startedAt,
           warnings: result.warnings ?? [],
-          // 宿主回的 referencePlan 是 Δ 的派生结果，这里转成槽位标签（丢掉 dimensions，界面用不到）。
+          // 宿主回的 referencePlan 是新参考图计划的槽位化结果（index / role / label / parts）。
+          // 旧归档的 face/clothing/pose 形状也照收；缺 needFullBody 时界面按「不需要全身提示」处理。
           referenceSlots: (result.referencePlan ?? []).map((slot) => ({
             index: slot.index,
             role: slot.role,
             label: slot.label,
-            needFullBody: slot.needFullBody,
+            ...(slot.needFullBody === true ? { needFullBody: true } : {}),
+            ...(Array.isArray(slot.parts) ? { parts: slot.parts } : {}),
           })),
           // 结果与参数绑定：界面据此判断「参数改过、这份结果是旧的」（P2-R4）。
           options,

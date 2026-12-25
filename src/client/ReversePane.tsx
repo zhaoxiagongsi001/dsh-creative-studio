@@ -22,8 +22,6 @@ import {
   type RunState,
 } from './reverse-runner.ts'
 import {
-  DEFAULT_LOCKS,
-  LOCK_DIMENSIONS,
   MAX_IMAGE_CHARS,
   MAX_IMAGE_SOFT_CHARS,
   loadReverseSnapshot,
@@ -31,11 +29,26 @@ import {
   saveReverseImage,
   type LoadedReverse,
 } from '../reverse/persist.ts'
-import type { ActiveModelResult, Backend, ReferenceSlotPlan, ReverseCard, ReverseCardGroup, ReverseOptions, ReverseSkillStatus } from './types.ts'
-import { PARAM_NOTE_GROUPS, activeNotes, type ActiveNote, type ParamNoteGroupId } from '../shared/param-notes.ts'
-import { clothingIssue, poseIssue, poseSelectable, optionsOf, defaultOf, personOf, clothingOf, poseOf, redrawOf, lockStrengthOf, nsfwOf, dialectOf } from '../reverse/spec.ts'
-import { buildDelta, referenceHintText } from '../reverse/delta.ts'
-import { advancedSummary, CARD_PREVIEW, optionsEquivalent, visibleSuggestedCards } from './reverse-ui.ts'
+import type { ActiveModelResult, Backend, ReferenceSlotPlan, ReverseSkillStatus } from './types.ts'
+import {
+  NSFW_OPTIONS,
+  PART_IDS,
+  PART_SPECS,
+  SELF_TEXT_HINT,
+  SOURCE_OPTIONS,
+  SUBJECT_OPTIONS,
+  changedCount,
+  emptyTextParts,
+  optionsEquivalent,
+  partOf,
+  type NsfwTier,
+  type PartOption,
+  type PartId,
+  type ReverseOptions,
+  type SubjectKind,
+} from '../reverse/params.ts'
+import { planReferences, referenceHintText, referenceIndexOf } from '../reverse/plan.ts'
+import { loadReverseUiOptions, saveReverseUiOptions } from './reverse-ui.ts'
 
 /** 后端单例（整个面板共用一份，避免每次渲染重建）。 */
 const backend: Backend = createHttpBackend()
@@ -44,22 +57,6 @@ const backend: Backend = createHttpBackend()
 const MAX_EDGE = 1536
 /** JPEG 质量。 */
 const JPEG_QUALITY = 0.85
-
-/**
- * 档位表全部来自 `src/reverse/spec.ts`（单一事实源，2026-11-16 重构）。
- *
- * 以前这一块是「七处手抄」里的一处：`PERSON_MODES` / `CLOTHING_MODES` / `POSE_MODES` /
- * `REDRAW_MODES` / `LOCK_STRENGTHS` / `NSFW_TIERS` / `DIALECTS` 各自写一遍 label 与 hint，
- * 与 `rules.ts` 的正文、`param-notes.ts` 的说明、`persist.ts` 的枚举、自检断言全靠人工
- * 对齐 —— 改一处必漏一处。现在界面只是 spec 的一个视图，按钮文字与悬停说明都从它来。
- */
-const DIALECTS = optionsOf('dialect')
-const NSFW_TIERS = optionsOf('nsfw')
-const PERSON_MODES = optionsOf('person')
-const LOCK_STRENGTHS = optionsOf('lockStrength')
-const CLOTHING_MODES = optionsOf('clothing')
-const POSE_MODES = optionsOf('pose')
-const REDRAW_MODES = optionsOf('redraw')
 
 /** 运行态类型搬到了执行体（`./reverse-runner.ts`）：状态不再只属于这一次挂载。 */
 
@@ -232,8 +229,11 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
   const [meta, setMeta] = useState<ImageMeta>(
     boot.meta === null ? { width: 0, height: 0, aspect: '—' } : boot.meta,
   )
-  // 默认参数集中在持久化层：读不到存档时也要用同一份，避免两处各写一套。
-  const [options, setOptions] = useState<ReverseOptions>(boot.options)
+  /**
+   * 新参数（2026-12-19 重构）：默认「人物 + 四个部位都保留原图 + NSFW 不处理」。
+   * 旧快照里的 A1/B2 参数不读（无法逐项换算），新参数独占一条 localStorage 键。
+   */
+  const [options, setOptions] = useState<ReverseOptions>(() => loadReverseUiOptions())
   /**
    * 运行态来自模块作用域的执行体（`./reverse-runner.ts`）。
    *
@@ -242,19 +242,11 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
    */
   const run: RunState = useSyncExternalStore(subscribeRunner, runnerState, runnerState)
   const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string } | undefined>(undefined)
-  const [groups, setGroups] = useState<ReverseCardGroup[]>([])
-  const [groupsNote, setGroupsNote] = useState<string | undefined>(undefined)
-  const [groupIndex, setGroupIndex] = useState(0)
-  /** 「建议」行是否展开这一套的全部卡片（默认只露前 {@link CARD_PREVIEW} 张）。 */
-  const [cardsExpanded, setCardsExpanded] = useState(false)
   /**
    * 当前 DSH 配置的**聊天模型**（反推要用它做多模态读图）。
    * `undefined` = 还在探测；`ok:false` = 拿不到，此时反推按钮禁用并说明原因。
    */
   const [activeModel, setActiveModel] = useState<ActiveModelResult | undefined>(undefined)
-  const [extraOpen, setExtraOpen] = useState(false)
-  /** 「高级」折叠行是否展开（默认收起：锁脸强度 + 锁定维度不是每次都动）。 */
-  const [advancedOpen, setAdvancedOpen] = useState(false)
   /** 反推技能状态（目录 / 文件数 / 更新时间），技能升级后能当场看到是否生效。 */
   const [skill, setSkill] = useState<ReverseSkillStatus | undefined>(undefined)
 
@@ -267,18 +259,21 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
      参数 + 正文那条小，图那条大，分两条键各写各的。 */
 
   /**
-   * 参数 + 尺寸落盘。
+   * 新参数单独存一条键（`dsh-creative.reverse.options.v2`）：旧快照里的是 A1/B2 那一套，
+   * 不逐项换算。尺寸 / 是否有图仍写进旧快照（结果、中断标记也由它保存）。
    *
-   * 只写自己负责的字段（读-改-写）：结果、中断标记、待消费卡片由执行体写，
-   * 而执行体可能在面板已经卸载之后才写 —— 两边整份覆盖会互相抹掉对方的字段。
+   * 只写自己负责的字段（读-改-写）：结果、中断标记由执行体写，两边整份覆盖会互相抹掉。
    */
   useEffect(() => {
+    saveReverseUiOptions(options)
+  }, [options])
+
+  useEffect(() => {
     patchReverseSnapshot({
-      options,
       meta: meta.width > 0 && meta.height > 0 ? meta : null,
       hasImage: image !== '',
     })
-  }, [options, meta, image])
+  }, [meta, image])
 
   /**
    * 源图单独一条键：只在图本身变化时写。
@@ -332,16 +327,6 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
    */
   useEffect(() => () => {
     if (noticeTimer.current !== undefined) window.clearTimeout(noticeTimer.current)
-  }, [])
-
-  // 卡片库：进面板拉一次，失败只用提示，不影响反推
-  useEffect(() => {
-    const controller = new AbortController()
-    backend.loadCards(controller.signal).then((result) => {
-      setGroups(result.groups)
-      setGroupsNote(result.message)
-    }).catch(() => { /* loadCards 内部已兜底，这里只防未捕获拒绝 */ })
-    return () => controller.abort()
   }, [])
 
   /**
@@ -414,42 +399,46 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
    * 卡片只来自用户自己点；推荐 id 仍随响应回来，但界面不再消费。
    */
 
-  const setOpt = useCallback(<K extends keyof ReverseOptions>(key: K, value: ReverseOptions[K]) => {
-    // 记一下「刚动了哪组」：参数影响条把它排到第一行 —— 选哪个就先看到哪个的解释。
-    const touched: ParamNoteGroupId | undefined =
-      key === 'person' ? 'person'
-        : key === 'lockStrength' ? 'lock'
-          : key === 'clothing' || key === 'clothingText' ? 'clothing'
-            : key === 'pose' || key === 'poseText' ? 'pose'
-              : key === 'redraw' ? 'redraw'
-                : key === 'locks' ? 'locks'
-                  : key === 'nsfw' ? 'nsfw'
-                    : key === 'dialect' ? 'dialect'
-                      : key === 'extra' ? 'extra'
-                        : undefined
-    if (touched !== undefined) setLastTouched(touched)
-    setOptions((current) => ({ ...current, [key]: value }))
+  /** 选主体（人物 / 非人物）：两套参数互不混用，切换只改 subject。 */
+  const chooseSubject = useCallback((subject: SubjectKind) => {
+    setOptions((current) => ({ ...current, subject }))
   }, [])
 
-  const toggleLock = useCallback((dimension: string) => {
-    setLastTouched('locks')
+  /** 改某个部位的来源（保留原图 / 参考图 / 自填）。 */
+  const chooseSource = useCallback((id: PartId, source: PartOption['source']) => {
     setOptions((current) => {
-      const locks = current.locks ?? []
-      const next = locks.includes(dimension) ? locks.filter((item) => item !== dimension) : [...locks, dimension]
-      return { ...current, locks: next }
+      if (current.subject !== 'person') return current
+      const previous = partOf(current, id)
+      return { ...current, parts: { ...current.parts, [id]: { ...previous, source } } }
     })
   }, [])
 
-  const toggleCard = useCallback((card: ReverseCard) => {
-    setLastTouched('cards')
+  /** 改某个部位的自填文字。 */
+  const setPartText = useCallback((id: PartId, text: string) => {
     setOptions((current) => {
-      const cards = current.cards ?? []
-      const exists = cards.some((item) => item.name === card.name)
-      const next = exists
-        ? cards.filter((item) => item.name !== card.name)
-        : [...cards, { name: card.name, why: card.why, ...card.promptFragment === undefined ? {} : { fragment: card.promptFragment } }]
-      return { ...current, cards: next }
+      if (current.subject !== 'person') return current
+      const previous = partOf(current, id)
+      return { ...current, parts: { ...current.parts, [id]: { ...previous, text } } }
     })
+  }, [])
+
+  /** 勾 / 取消某个部位的「单独参考图」（仅 身材 / 服装 / 姿势 有）。 */
+  const toggleOwnRef = useCallback((id: PartId) => {
+    setOptions((current) => {
+      if (current.subject !== 'person') return current
+      const previous = partOf(current, id)
+      return { ...current, parts: { ...current.parts, [id]: { ...previous, ownRef: !previous.ownRef } } }
+    })
+  }, [])
+
+  /** NSFW 三档。 */
+  const chooseNsfw = useCallback((tier: NsfwTier) => {
+    setOptions((current) => ({ ...current, nsfw: tier }))
+  }, [])
+
+  /** 非人物：修改风格 / 部分内容的一条自由文本（空 = 纯复刻）。 */
+  const setModifyText = useCallback((modifyText: string) => {
+    setOptions((current) => ({ ...current, modifyText }))
   }, [])
 
   /**
@@ -509,18 +498,14 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
   }, [acceptFile])
 
   /**
-   * 反推前置条件：有图 + 不在跑 + **拿得到当前聊天模型**。
-   * 第三个条件是 2026-11-07 加的：以前读不到模型会静默回落到硬编码模型，
-   * 现在宿主如实回 no-active-model，界面在反推前就禁用，不让用户白等。
+   * 反推前置条件：有图 + 不在跑 + 拿得到当前聊天模型 + 选了「自填」的部位都写了内容。
    *
-   * 2026-12-01 P2-R1：再加两条 —— B3「自填服装」/ C3「自填姿态」没填或填得不够时
-   * **直接禁用反推**。旧实现只在按钮行尾渲染红字，`canReverse` 不看它，
-   * 点下去会生成一份含「需补充…」占位符（B3）或静默回落「按原图」（C3）的提示词。
+   * 自填为空时不能反推：否则后台只能给它一句空话（旧实现是拼一个「需补充…」占位符）。
+   * 非人物模式不需要参考图、也不看四部位。
    */
-  const clothingProblem = options.clothing === 'B3' ? clothingIssue(options.clothingText ?? '') : undefined
-  const poseProblem = options.pose === 'C3' && poseSelectable(options) ? poseIssue(options.poseText ?? '') : undefined
+  const blankParts = useMemo(() => emptyTextParts(options), [options])
   const canReverse = image !== '' && run.kind !== 'running' && activeModel?.ok === true
-    && clothingProblem === undefined && poseProblem === undefined
+    && blankParts.length === 0
 
   /**
    * 反推。
@@ -528,8 +513,8 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
    * 请求不在这里发，交给执行体（`startReverse`）：组件随时可能被卸载，
    * 而一次反推要跑 60–175 秒 —— 请求必须活得比面板久。
    *
-   * 只发一张图（原图）：附加图已于 2026-11-16 删除，换脸 / 换衣 / 换姿势的图
-   * 一律在生图阶段贴（需求 FR-1）。
+   * 反推阶段只发一张原图：参考图是在生图阶段才贴的，这里只把「每个部位从哪来」的
+   * 来源表（options）交给执行体。
    */
   const reverse = useCallback(() => {
     if (image === '' || run.kind === 'running') return
@@ -580,144 +565,18 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
     setActiveSection(index)
   }, [])
 
-  const selectedLocks = options.locks ?? []
-  const selectedCards = options.cards ?? []
-  const activeGroup = groups[groupIndex]
   /**
-   * 建议行当前实际露出来的卡片（折叠 = 前 {@link CARD_PREVIEW} 张 + 已勾选的卡）。
-   * 派生规则在 `reverse-ui.ts`，那边有离线断言。
+   * 参考图计划（编号 / 分工 / 槽位提示同源）：由 `src/reverse/plan.ts` 从选项算出来。
+   * 界面只负责把它显示在参数带底部；「参考图 N」的编号只有这一处定义。
    */
-  const groupCards = activeGroup?.cards ?? []
-  const shownCards = visibleSuggestedCards(groupCards, selectedCards, cardsExpanded)
-  /** 折叠态下还没露出来的张数（「＋N」上的数字）。 */
-  const moreCount = groupCards.length - shownCards.length
-
-  /**
-   * 参数影响说明（老板 2026-11-16 截图 ②）。
-   *
-   * 常驻条只讲「偏离默认的那几项」——默认值不占行，所以大多数时候 1–3 行；
-   * 「全部档位说明」弹层展示全部档位，当前选中的那格高亮。
-   * 文案与「哪些算当前生效」的推导都在 `src/shared/param-notes.ts`，
-   * `scripts/rules-check.mjs` 离线断言防漂移。
-   */
-  /**
-   * 本次要贴几张参考图、各是什么角色（与提示词开头的分工表同源）。
-   *
-   * 参数区底部那行小字就靠它：「生图需贴 2 张参考图：1 面部 · 2 服装」。
-   * 抽成 Δ 派生而不是界面自己数，是因为编号顺序（面部 → 服装 → 姿态）只有一处定义。
-   */
-  const delta = useMemo(() => buildDelta(options), [options])
-  const referenceHint = referenceHintText(delta)
-  /**
-   * 被档位冲突自动撤下的锁定维度（B2 锁服装 / A3·C2 锁姿态）。
-   *
-   * 界面上**必须看得见**：用户勾了「姿态」却因为选了 C2 被撤，不说明就是「我勾了怎么没生效」。
-   * 与提示词里那句「已自动撤下」同源（都来自 Δ），不会一个说撤了一个没说。
-   */
-  const droppedLocks = delta.locks.dropped.map((item) => item.dimension)
-
-  const [notesOpen, setNotesOpen] = useState(true)
-  const [atlasOpen, setAtlasOpen] = useState(false)
-  /**
-   * 右栏滚动容器（「全部档位说明」弹层是绝对定位盖在它上面的）。
-   *
-   * 2026-11-17 OCR 评审 M6：右栏改成可滚动后，如果用户先滚到下面再开弹层，
-   * 绝对定位的弹层会跟着滚走、顶部被裁。所以开弹层时把右栏滚回顶部，
-   * 配合 CSS `.right[data-atlas-open] { overflow: hidden }` 保证弹层始终对齐可视区。
-   */
-  const rightRef = useRef<HTMLDivElement | null>(null)
-  /** 最近改动过的参数组（「参数影响」条把它排到第一行）。 */
-  const [lastTouched, setLastTouched] = useState<ParamNoteGroupId | undefined>(undefined)
-  /**
-   * 替换模式下常驻条**必须先说**「生图要贴几张、各是什么角色」（需求 FR-12.2）。
-   *
-   * 反推产出的正文里写着「参考图 1/2/3」，用户在生图时才第一次需要这些编号 ——
-   * 等他在参数区底部找那行小字就太晚了（那行还可能在折叠区下面）。所以放进常驻条第一行。
-   */
-  const referenceNote = useMemo<ActiveNote[]>(() => {
-    if (delta.referencePlan.length === 0) return []
-    return [{
-      key: 'refs:plan',
-      label: `参考图 ${delta.referencePlan.length} 张`,
-      where: '第 1 段归属句',
-      change: referenceHint,
-      effect: '生图时按参考图槽的标签逐张贴',
-    }]
-  }, [delta, referenceHint])
-  const notes = useMemo(
-    () => activeNotes(
-      {
-        person: options.person,
-        lockStrength: options.lockStrength,
-        clothing: options.clothing,
-        pose: options.pose,
-        redraw: options.redraw,
-        nsfw: options.nsfw,
-        dialect: options.dialect,
-        locks: selectedLocks,
-        cardNames: selectedCards.map((card) => card.name),
-        extra: options.extra,
-      },
-      LOCK_DIMENSIONS,
-      DEFAULT_LOCKS,
-      referenceNote,
-    ),
-    [options, selectedLocks, selectedCards, referenceNote],
-  )
-  /**
-   * 排序：最近改动那组排最前（选哪个就先看到哪个的解释），其余保持固定顺序。
-   * 只影响展示，不改 `activeNotes` 的推导本身。
-   */
-  const orderedNotes = useMemo(() => {
-    if (lastTouched === undefined) return notes
-    const prefix = `${lastTouched}:`
-    return [...notes.filter((note) => note.key.startsWith(prefix)), ...notes.filter((note) => !note.key.startsWith(prefix))]
-  }, [notes, lastTouched])
-  /** 常驻条最多 3 行，多出来的项数在标题行右侧显示「共 N 项」。 */
-  const shownNotes = orderedNotes.slice(0, 3)
-
-  /** 弹层里某个档位是不是当前选中的（高亮用）。 */
-  const noteActive = (group: ParamNoteGroupId, id: string): boolean => {
-    switch (group) {
-      case 'person': return personOf(options) === id
-      case 'lock': return lockStrengthOf(options) === id
-      case 'clothing': return clothingOf(options) === id
-      case 'pose': return poseOf(options) === id
-      case 'redraw': return redrawOf(options) === id
-      case 'locks': return selectedLocks.includes(id)
-      case 'nsfw': return nsfwOf(options) === id
-      case 'dialect': return dialectOf(options) === id
-      case 'cards': return selectedCards.length > 0
-      case 'extra': return (options.extra ?? '').trim() !== ''
-      default: return false
-    }
-  }
-
-  /** 是否在做身份替换（决定锁脸强度与姿态档是否可用）。 */
-  const personActive = personOf(options) !== 'none'
-  /**
-   * 姿态档只在 A2 可选。
-   *
-   * A3 的名字就是「全身含姿态」——姿态取自参考图是档位自带的，再给一个「保持原图」
-   * 的 C1 会让同一份提示词里同时出现「姿态取自参考图」和「姿态完全按原图」，
-   * 模型只能随机听一句（2026-11-16 顺带修掉的既有矛盾）。
-   */
-  /** 姿态档只在 A2 可选（判断在 `spec.ts`，界面不手写依赖）。 */
-  const poseAvailable = poseSelectable(options)
-  /**
-   * 「已选 N」= 勾了几项，不是「偏离默认几项」。
-   *
-   * 2026-11-18 默认改成只换脸 + 全锁之后，这里的判据必须和 `defaultOf()` 比：
-   * 以前写死 `=== 'B1'` / `=== 'D2'`，默认一换就会把默认档也算成「已改」，计数虚高。
-   */
-  const selectedCount =
-    selectedLocks.length
-    + selectedCards.length
-    + (personActive ? 1 : 0)
-    + (poseAvailable && poseOf(options) !== defaultOf('pose') ? 1 : 0)
-    + (clothingOf(options) !== defaultOf('clothing') ? 1 : 0)
-    + (redrawOf(options) !== defaultOf('redraw') ? 1 : 0)
-    + (nsfwOf(options) !== defaultOf('nsfw') ? 1 : 0)
+  const plan = useMemo(() => planReferences(options), [options])
+  const referenceHint = referenceHintText(plan)
+  const isPerson = options.subject === 'person'
+  /** 「已改 N 项」：偏离默认的部位 + 非默认 NSFW（非人物是修改要求非空）。 */
+  const selectedCount = changedCount(options)
+  /** NSFW 当前档的说明：按钮悬停之外，选中那档在行尾也写清楚。 */
+  const nsfwHint = NSFW_OPTIONS.find((item) => item.id === options.nsfw)?.hint ?? ''
+  const subjectHint = SUBJECT_OPTIONS.find((item) => item.id === options.subject)?.hint ?? ''
 
   const copyPrompt = useCallback(async () => {
     if (currentText === '') return
@@ -785,7 +644,7 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
             >
               {run.kind === 'done' && run.type !== ''
                 ? run.type
-                : DIALECTS.find((item) => item.id === dialectOf(options))?.label}
+                : isPerson ? '人物' : '非人物'}
             </span>
             <span style={{ marginLeft: 'auto' }}>{image === '' ? '等待图片' : '就绪'}</span>
           </div>
@@ -842,12 +701,12 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
       </div>
 
       {/* ------------------------------ 右：产物 ------------------------------ */}
-      <div className={styles.right} ref={rightRef} {...atlasOpen ? { 'data-atlas-open': '' } : {}}>
-        {/* 参数带：4 行横排 */}
-        <div className={styles.band}>
+      <div className={styles.right}>
+        {/* 参数带（2026-12-19 重构）：主体 → 四部位来源 / 非人物修改要求 → NSFW → 参考图提示 */}
+        <div className={styles.band} data-act="reverse-params">
           <div className={styles.bandTop}>
             反推参数
-            <span className={styles.cnt}>已选 {selectedCount}</span>
+            <span className={styles.cnt}>已改 {selectedCount} 项</span>
             {/* 当前聊天模型：反推前就显示，让老板确认「现在用哪个模型反推」 */}
             <span
               className={styles.modelChip}
@@ -866,7 +725,6 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
                   ? `模型 ${activeModel.provider ?? '?'} / ${activeModel.model ?? '?'}`
                   : '⚠ 未检测到聊天模型'}
             </span>
-            <span className={styles.right1}>{groupsNote ?? '悬停卡片看推荐理由'}</span>
           </div>
           {activeModel !== undefined && !activeModel.ok && (
             <div className={styles.modelError} title={activeModel.message ?? ''}>
@@ -902,263 +760,138 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
               在「连接配置 → 反推技能目录」里填技能路径，或把技能装到默认目录。
             </div>
           )}
-
-          {/* 换人四档（互斥；规范里不存在「只换身材不换脸」） */}
-          <div className={styles.optRow}>
-            <span className={styles.cl}>换人</span>
-            {PERSON_MODES.map((mode) => (
-              <button
-                key={mode.id}
-                type="button"
-                title={mode.hint}
-                className={`${styles.ck} ${personOf(options) === mode.id ? styles.ckOn : ''}`}
-                onClick={() => setOpt('person', mode.id)}
-              >
-                <i />{mode.label}
-              </button>
-            ))}
-          </div>
-
-          {/* 服装三档（B1 保留原图 / B2 跟参考图 / B3 自填，单态：跟参考图时生图阶段贴） */}
-          <div className={styles.optRow}>
-            <span className={styles.cl}>服装</span>
-            {CLOTHING_MODES.map((mode) => (
-              <button
-                key={mode.id}
-                type="button"
-                title={mode.hint}
-                className={`${styles.ck} ${clothingOf(options) === mode.id ? styles.ckOn : ''}`}
-                onClick={() => setOpt('clothing', mode.id)}
-              >
-                <i />{mode.label}
-              </button>
-            ))}
-            {options.clothing === 'B3' && clothingProblem !== undefined && (
-              <span className={styles.warnText}>{clothingProblem}</span>
-            )}
-          </div>
-
-          {/* B2 单态：没有附加图槽，服装图在生图阶段贴（2026-11-16 重构，需求 FR-1.2） */}
-
-          {options.clothing === 'B3' && (
-            <div className={styles.optRow}>
-              <span className={styles.cl}>自填</span>
-              <input
-                className={styles.textInput}
-                placeholder="款式 / 颜色 / 面料 / 领型 / 下摆，例如：米白细针织长袖圆领，下摆及髋"
-                value={options.clothingText ?? ''}
-                onChange={(event) => setOpt('clothingText', event.target.value)}
-              />
-            </div>
-          )}
-
-          {/* 姿态三档（仅 A2 可选；A3 的姿态由档位自带）+ 重绘强度 */}
-          <div className={styles.optRow}>
-            <span className={styles.cl} style={{ opacity: poseAvailable ? 1 : 0.4 }}>姿态</span>
-            {POSE_MODES.map((mode) => (
-              <button
-                key={mode.id}
-                type="button"
-                disabled={!poseAvailable}
-                title={poseAvailable ? mode.hint : '姿态档只在 A2 换脸+身材 时可选；A3 的姿态已固定为「取自参考图」'}
-                className={`${styles.ck} ${poseAvailable && poseOf(options) === mode.id ? styles.ckOn : ''}`}
-                onClick={() => setOpt('pose', mode.id)}
-              >
-                <i />{mode.label}
-              </button>
-            ))}
-            <span className={styles.cl} style={{ marginLeft: 8 }}>重绘</span>
-            {REDRAW_MODES.map((mode) => (
-              <button
-                key={mode.id}
-                type="button"
-                title={mode.hint}
-                className={`${styles.ck} ${redrawOf(options) === mode.id ? styles.ckOn : ''}`}
-                onClick={() => setOpt('redraw', mode.id)}
-              >
-                {mode.label}
-              </button>
-            ))}
-          </div>
-
-          {poseAvailable && options.pose === 'C3' && (
-            <div className={styles.optRow}>
-              <span className={styles.cl}>姿态描述</span>
-              <input
-                className={styles.textInput}
-                placeholder="重心 / 躯干朝向 / 双臂动作 / 视线，例如：重心落左脚，躯干侧 45°，双臂自然垂落，看向镜头"
-                value={options.poseText ?? ''}
-                onChange={(event) => setOpt('poseText', event.target.value)}
-              />
-              {/* 2026-12-01 P2-R1：空着/太短时给红字并禁用反推，不再静默回落「按原图姿态」。 */}
-              {poseProblem !== undefined && <span className={styles.warnText}>{poseProblem}</span>}
-            </div>
-          )}
-
-          {/*
-            姿态图槽已于 2026-11-16 删除：姿态跟参考图时，那张图在**生图阶段**贴，
-            反推只写归属句（需求 FR-1.2 / FR-7）。
-          */}
-
-          {/*
-            高级（老板 2026-11-16 拍板：锁脸强度 + 锁定维度收进来，默认收起）。
-            收起时右侧常驻一句现状（`锁脸 强 · 锁 6 项`），所以不展开也知道有没有动过。
-          */}
-          <div className={styles.advRow} data-act="advanced">
-            <button
-              type="button"
-              className={`${styles.advHead} ${advancedOpen ? styles.advHeadOn : ''}`}
-              title="锁脸强度与锁定维度：不换人时用不到，默认收起"
-              onClick={() => setAdvancedOpen((open) => !open)}
-            >
-              <span className={styles.advCaret}>{advancedOpen ? '▾' : '▸'}</span>
-              高级
-            </button>
-            <span className={styles.advSummary}>{advancedSummary(options)}</span>
-            {!advancedOpen && droppedLocks.length > 0 && (
-              <span className={styles.advNote}>已自动撤下 {droppedLocks.join('/')}</span>
-            )}
-          </div>
-
-          {advancedOpen && (
-            <div className={styles.advBody} data-act="advanced-body">
-              {/*
-                锁脸强度：只在换人时可用（不换人时没有「脸」可锁）。
-                以前它跟在「换人」那一行尾巴上，换人一多按钮就把整行撑满 —— 收进高级更清爽。
-              */}
-              <div className={styles.optRow} style={{ opacity: personActive ? 1 : 0.45 }}>
-                <span className={styles.cl}>锁脸</span>
-                {LOCK_STRENGTHS.map((strength) => (
-                  <button
-                    key={strength.id}
-                    type="button"
-                    disabled={!personActive}
-                    title={personActive ? strength.hint : '锁脸强度只在「换人」时生效：先选 A1/A2/A3'}
-                    className={`${styles.ck} ${personActive && lockStrengthOf(options) === strength.id ? styles.ckOn : ''}`}
-                    onClick={() => setOpt('lockStrength', strength.id)}
-                  >
-                    {strength.label}
-                  </button>
-                ))}
-              </div>
-
-              <div className={styles.optRow}>
-                <span className={styles.cl}>锁定</span>
-                {LOCK_DIMENSIONS.map((dimension) => (
-                  <button
-                    key={dimension}
-                    type="button"
-                    className={`${styles.ck} ${selectedLocks.includes(dimension) ? styles.ckOn : ''}`}
-                    onClick={() => toggleLock(dimension)}
-                  >
-                    <i />{dimension}
-                  </button>
-                ))}
-                {droppedLocks.length > 0 && (
-                  <span className={styles.warnText}>
-                    与档位冲突，已自动撤下：{droppedLocks.join('、')}
-                  </span>
-                )}
-              </div>
-            </div>
-          )}
-
-          <div className={styles.optRow}>
-            <span className={styles.cl}>建议</span>
-            {groups.length > 1 && (
-              <span className={styles.sel}>
-                <select
-                  value={groupIndex}
-                  onChange={(event) => {
-                    setGroupIndex(Number(event.target.value))
-                    // 换套组就收起：新一套的「＋N」是另一个数字，留着展开状态反而更乱。
-                    setCardsExpanded(false)
-                  }}
+          {/* 主体：手动二选一（默认人物）。不预判、不猜图。 */}
+          <div className={`${styles.optRow} ${styles.rowDivider}`} data-act="subject-row">
+            <span className={styles.cl}>主体</span>
+            <div className={styles.seg} role="group" aria-label="主体">
+              {SUBJECT_OPTIONS.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  title={item.hint}
+                  aria-pressed={options.subject === item.id}
+                  className={`${styles.segBtn} ${options.subject === item.id ? styles.segOn : ''}`}
+                  onClick={() => chooseSubject(item.id)}
                 >
-                  {groups.map((group, index) => (
-                    <option key={group.type} value={index}>{group.label}</option>
+                  {item.label}
+                </button>
+              ))}
+            </div>
+            <span className={styles.hintText}>{subjectHint}</span>
+          </div>
+
+          {isPerson ? (
+            <>
+              {PART_IDS.map((id) => {
+                const spec = PART_SPECS[id]
+                const part = partOf(options, id)
+                const refIndex = part.source === 'reference' ? referenceIndexOf(plan, id) : undefined
+                return (
+                  <div key={id} className={`${styles.partBlock} ${styles.rowDivider}`} data-part={id}>
+                    <div className={styles.optRow}>
+                      <span className={styles.cl}>{spec.label}</span>
+                      <div className={styles.seg} role="group" aria-label={spec.label}>
+                        {SOURCE_OPTIONS.map((item) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            title={item.hint}
+                            aria-pressed={part.source === item.id}
+                            className={`${styles.segBtn} ${part.source === item.id ? styles.segOn : ''}`}
+                            onClick={() => chooseSource(id, item.id)}
+                          >
+                            {item.label}
+                          </button>
+                        ))}
+                      </div>
+                      {part.source === 'reference' && (
+                        <>
+                          {spec.canOwnRef && (
+                            <label
+                              className={styles.ownRef}
+                              title="不勾：和别的部位共用主参考图；勾上：这个部位单独用一张参考图"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={part.ownRef}
+                                onChange={() => toggleOwnRef(id)}
+                              />
+                              单独参考图
+                            </label>
+                          )}
+                          {refIndex !== undefined && (
+                            <span
+                              className={styles.refNo}
+                              title="生图时贴第几张参考图；与最终提示词开头分工表的编号一致"
+                            >
+                              参考图 {refIndex}
+                            </span>
+                          )}
+                        </>
+                      )}
+                    </div>
+                    {part.source === 'text' && (
+                      <div className={styles.textRow}>
+                        <span className={styles.cl} aria-hidden="true" />
+                        <input
+                          className={`${styles.textInput} ${part.text.trim() === '' ? styles.textInputEmpty : ''}`}
+                          aria-label={`${spec.label}的自填描述`}
+                          placeholder={spec.placeholder}
+                          value={part.text}
+                          maxLength={1000}
+                          onChange={(event) => setPartText(id, event.target.value)}
+                        />
+                        {part.text.trim() === '' ? (
+                          <span className={styles.warnText}>写一句描述，才能反推</span>
+                        ) : null}
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+
+              {/* NSFW 三档：不处理（默认）/ 轻度 / 中度 */}
+              <div className={`${styles.optRow} ${styles.rowDivider}`} data-act="nsfw-row">
+                <span className={styles.cl}>NSFW</span>
+                <div className={styles.seg} role="group" aria-label="NSFW 优化">
+                  {NSFW_OPTIONS.map((item) => (
+                    <button
+                      key={item.id === '' ? 'none' : item.id}
+                      type="button"
+                      title={item.hint}
+                      aria-pressed={options.nsfw === item.id}
+                      className={`${styles.segBtn} ${options.nsfw === item.id ? styles.segOn : ''}`}
+                      onClick={() => chooseNsfw(item.id)}
+                    >
+                      {item.label}
+                    </button>
                   ))}
-                </select>
-              </span>
-            )}
-            {shownCards.map((card) => (
-              <button
-                key={card.id}
-                type="button"
-                title={card.why}
-                className={`${styles.cc} ${selectedCards.some((item) => item.name === card.name) ? styles.ccOn : ''}`}
-                onClick={() => toggleCard(card)}
-              >
-                {card.name}
-              </button>
-            ))}
-            {(moreCount > 0 || cardsExpanded) && (
-              <button
-                type="button"
-                className={`${styles.cc} ${styles.ccMore}`}
-                title={cardsExpanded ? '只留前 5 张' : `展开这一套全部 ${groupCards.length} 张`}
-                onClick={() => setCardsExpanded((open) => !open)}
-              >
-                {cardsExpanded ? '收起' : `＋${moreCount}`}
-              </button>
-            )}
-            {groups.length === 0 && (
-              <span className={styles.hintText}>
-                {groupsNote ?? '卡片库加载中…'}
-              </span>
-            )}
-          </div>
+                </div>
+                <span className={styles.hintText}>{nsfwHint}</span>
+              </div>
 
-          <div className={styles.optRow}>
-            <span className={styles.cl}>NSFW</span>
-            {NSFW_TIERS.map((tier) => (
-              <button
-                key={tier.id === '' ? 'none' : tier.id}
-                type="button"
-                className={`${styles.ck} ${nsfwOf(options) === tier.id ? styles.ckOn : ''}`}
-                onClick={() => setOpt('nsfw', tier.id)}
-              >
-                {tier.label}
-              </button>
-            ))}
-            <span className={styles.cl} style={{ marginLeft: 8 }}>方言</span>
-            <span className={styles.sel}>
-              <select
-                value={dialectOf(options)}
-                onChange={(event) => setOpt('dialect', event.target.value as ReverseOptions['dialect'])}
-              >
-                {DIALECTS.map((dialect) => (
-                  <option key={dialect.id} value={dialect.id}>{dialect.label}</option>
-                ))}
-              </select>
-            </span>
-            <button
-              type="button"
-              className={styles.ck}
-              onClick={() => setExtraOpen((open) => !open)}
-              title="追加一句临时要求"
-            >
-              {extraOpen ? '收起追加' : '＋追加要求'}
-            </button>
-          </div>
-
-          {extraOpen && (
-            <div className={styles.optRow}>
+              {/*
+                生图时要贴几张、各是什么角色。由 `plan.ts` 的参考图计划生成，
+                与最终提示词开头的分工表、生图面板槽位标签同源。计划为空时也会明确写
+                「不需要贴参考图」——让「现在不贴图」成为一个看得见的状态。
+              */}
+              <div className={styles.refHint} data-act="reference-hint">{referenceHint}</div>
+            </>
+          ) : (
+            <>
+              <div className={`${styles.modifyHead} ${styles.rowDivider}`}>
+                <span className={styles.cl}>修改要求</span>
+                <span className={styles.hintText}>留空 = 原样复刻；只改你写到的部分，没提到的照原图</span>
+              </div>
               <textarea
                 className={styles.textArea}
-                placeholder="例如：换成夜景 / 保持五官不变 / 衣服改成米色针织"
-                value={options.extra ?? ''}
-                onChange={(event) => setOpt('extra', event.target.value)}
+                aria-label="修改要求"
+                placeholder="例如：改成油画风格，背景换成海边黄昏，主色调压成暖橙"
+                value={options.modifyText}
+                maxLength={2000}
+                onChange={(event) => setModifyText(event.target.value)}
               />
-            </div>
-          )}
-
-          {/*
-            替换模式下必须提前说清「生图要贴几张、各是什么角色」（需求 FR-6.1 / FR-12.2）。
-            这行字由 Δ 的 referencePlan 生成，与提示词开头的分工表、生图面板的槽位标签同源。
-          */}
-          {referenceHint !== '' && (
-            <div className={styles.refHint} data-act="reference-hint">{referenceHint}</div>
+            </>
           )}
         </div>
 
@@ -1166,10 +899,7 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
         <div className={styles.promptHead}>
           <span className={styles.label}>提示词</span>
           {run.kind === 'done' && (
-            <span className={styles.hintText}>
-              {/* 2026-12-01 P2-R4：标签按**结果用的方言**，不是当前参数带。 */}
-              {DIALECTS.find((item) => item.id === dialectOf(run.options ?? options))?.label} 写法
-            </span>
+            <span className={styles.hintText}>GPT Image 写法</span>
           )}
           {run.kind === 'done' && !optionsEquivalent(run.options, options) && (
             <span className={styles.staleTag} title="改完参数要点「重反推」，正文才会按新参数重写">
@@ -1189,54 +919,6 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
             >
               ⟳ 重反推
             </button>
-          )}
-        </div>
-
-        {/*
-          参数影响常驻说明条（老板 2026-11-16 截图 ②）。
-          选参数时最容易发懵的是「这一档到底改了提示词的什么」——这里常驻 1–3 行讲清楚：
-          「改哪段 → 提示词怎么变 → 看到什么效果」。只讲偏离默认的项，所以不占太多高度；
-          「全部档位说明」打开全表弹层（含默认档），点「收起」可让位给提示词正文。
-        */}
-        <div className={styles.noteBar} data-act="param-notes">
-          <div className={styles.noteHead}>
-            <span className={styles.noteTitle}>参数影响</span>
-            {notes.length > shownNotes.length && (
-              <span className={styles.noteCount}>共 {notes.length} 项</span>
-            )}
-            <span style={{ marginLeft: 'auto' }} />
-            <button
-                type="button"
-                className={styles.mini}
-                onClick={() => {
-                  // 开弹层前把右栏滚回顶部，否则绝对定位的弹层会对不齐（见 rightRef 注释）。
-                  if (rightRef.current !== null) rightRef.current.scrollTop = 0
-                  setAtlasOpen(true)
-                }}
-              >
-                全部档位说明
-              </button>
-            <button
-              type="button"
-              className={styles.mini}
-              onClick={() => setNotesOpen((open) => !open)}
-              title={notesOpen ? '收起说明，把高度让给提示词' : '展开说明'}
-            >
-              {notesOpen ? '收起' : '展开'}
-            </button>
-          </div>
-          {notesOpen && shownNotes.length > 0 && (
-            <div className={styles.noteLines}>
-              {shownNotes.map((note) => (
-                <div key={note.key} className={styles.noteLine} title={`${note.where}：${note.change} → ${note.effect}`}>
-                  <b className={styles.noteLabel}>{note.label}</b>
-                  <span className={styles.noteWhere}>{note.where}</span>
-                  <span className={styles.noteChange}>{note.change}</span>
-                  <span className={styles.noteArrow}>→</span>
-                  <span className={styles.noteEffect}>{note.effect}</span>
-                </div>
-              ))}
-            </div>
           )}
         </div>
 
@@ -1350,50 +1032,10 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
           )}
         </div>
 
-        {/* 全部档位说明弹层：盖住右栏而不是挤占布局，关掉就回到提示词。
-            点遮罩也能关 —— 这是只读说明，不该逼人找关闭按钮。 */}
-        {atlasOpen && (
-          <div className={styles.atlasMask} role="presentation" onClick={() => setAtlasOpen(false)}>
-            <div
-              className={styles.atlas}
-              role="dialog"
-              aria-label="全部档位说明"
-              onClick={(event) => event.stopPropagation()}
-            >
-              <div className={styles.atlasHead}>
-                <b>全部档位说明</b>
-                <span className={styles.atlasHint}>每条：改哪段 → 提示词怎么变 → 看到什么效果</span>
-                <span style={{ marginLeft: 'auto' }} />
-                <button type="button" className={styles.mini} onClick={() => setAtlasOpen(false)}>关闭</button>
-              </div>
-              <div className={styles.atlasBody}>
-                {PARAM_NOTE_GROUPS.map((group) => (
-                  <section key={group.group} className={styles.atlasGroup}>
-                    <h5>{group.title}</h5>
-                    <p className={styles.atlasSummary}>{group.summary}</p>
-                    {group.entries.map((entry) => {
-                      const on = noteActive(group.group, entry.id)
-                      return (
-                        <div key={`${group.group}:${entry.id}`} className={`${styles.atlasRow} ${on ? styles.atlasRowOn : ''}`}>
-                          <span className={styles.atlasLabel}>{entry.label}</span>
-                          <span className={styles.atlasWhere}>{entry.where}</span>
-                          <span className={styles.atlasChange}>{entry.change}</span>
-                          <span className={styles.atlasArrow}>→</span>
-                          <span className={styles.atlasEffect}>{entry.effect}</span>
-                          {on && <span className={styles.atlasOnTag}>当前</span>}
-                        </div>
-                      )
-                    })}
-                  </section>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
       </div>
     </>
   )
 }
 
 /** 供自检脚本使用：六段解析与画幅推断是纯函数，可以离线断言。 */
-export { parseSections, aspectOf, shrink, LOCK_DIMENSIONS, DEFAULT_LOCKS }
+export { parseSections, aspectOf, shrink }

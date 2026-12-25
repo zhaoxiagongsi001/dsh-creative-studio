@@ -565,8 +565,9 @@ function emitHostBundle(entryId) {
     'routeOf', 'activeModelOf', 'decodeDataUrl',
     // 反推输出协议解析（元信息 + 三版正文）：给 host-smoke 断言各种畸形输出都能降级。
     'parseReverseOutput', 'inferType',
-    // 规则拼装（纯函数）：给 rules-check 断言每种档位组合都拼出了规范要求的原文句子。
-    'instructionsOf',
+    // 规则拼装（纯函数）：rules-check 断言新口径（人物/非人物/NSFW）与旧档位残留。
+    'instructionsOf', 'renderL2', 'HARD_RULES', 'PRIORITY', 'ACCEPTANCE', 'A1_FORBID',
+    'GPT_STYLE_BLOCK', 'NSFW_LIGHT_BLOCK', 'NSFW_MODERATE_BLOCK',
     // 反推 system 组装 + 技能状态（2026-11-16）：技能可配置化之后，rules-check 要在
     // 临时目录里造技能、断言「SKILL.md + references/*.md 全被读进来、技能缺失不抛错」，
     // 所以 buildSystem / skillStatus / 测试用目录覆盖都得出到产物里。
@@ -574,9 +575,6 @@ function emitHostBundle(entryId) {
     // 技能正文读取与截断上限（2026-12-01 P2-R7）：rules-check 在临时目录里造大技能，
     // 断言「超过单文件/总量上限会被截断并标 truncated」，而不是把几万字符原样塞进 system。
     'readSkillFiles',
-    // 参数自填校验（2026-12-01 P2-R1）：C3 姿态描述空着/太短时界面要禁用反推，
-    // rules-check 直接断言这条纯函数，不必起浏览器点一遍。
-    'poseIssue',
     // 反推状态的本地持久化（localStorage）收敛函数与键名：给 persist-check 断言
     // 「手改过 / 旧版本写脏 / 超大的存档一律被收敛成能用的值」，以及键名不许悄悄改
     // —— 改键名等于所有老存档作废，必须是一条会引起注意的改动。
@@ -601,21 +599,18 @@ function emitHostBundle(entryId) {
     // 计费口径判定（2026-11-15）：错误卡片写「本次未计费」还是「以账单为准」，
     // 由 persist-check 钉死哪几类宿主 code 属于「可能已计费」。
     'billingOfCode',
-    // 反推重构（2026-11-16，v0.3.0）：分层拼装 / 变更表 Δ / 档位单一事实源 / 技能裁剪。
-    // rules-check 要离线断言「分层顺序与预算、分工表编号与 Δ 一致、每档都有 fragment 与
-    // note、技能裁章节只按标题匹配」，golden-check 要用 composeSystem 与 Δ 出快照，
-    // 所以这些纯函数必须出到产物里。
-    'composeSystem', 'diagnose', 'SYSTEM_CHAR_LIMIT', 'renderL2',
-    'buildDelta', 'buildDeltaCached', 'referencePlanText', 'referenceLabels', 'referenceHintText', 'dimensionOf',
-    'SPEC_GROUPS', 'SPEC_OPTIONS', 'LOCK_DIMENSIONS', 'optionsOf', 'specOption',
-    'PERSON_IDS', 'CLOTHING_IDS', 'POSE_IDS', 'REDRAW_IDS', 'LOCK_STRENGTH_IDS', 'NSFW_IDS', 'DIALECT_IDS',
-    'poseFollowsReference', 'poseSelectable', 'clothingIssue', 'requirementMet', 'optionSelectable',
+    // 反推重构（2026-12-19）：新参数模型 / 参考图计划 / 分层拼装 / 来源表口径。
+    // rules-check 离线断言分层顺序与预算、分工表编号一致、12 条口径与旧档位残留；
+    // golden-check 用 composeSystem 出快照，所以这些纯函数必须出到产物里。
+    'composeSystem', 'diagnose', 'SYSTEM_CHAR_LIMIT',
+    'buildDelta', 'partPlanOf', 'referencePlanText', 'referenceLabels', 'referenceHintText',
+    'planReferences', 'referencePlanLines', 'referenceSlotLabel', 'referenceSlotsOf',
+    'PART_IDS', 'PART_SPECS', 'SOURCE_OPTIONS', 'SUBJECT_OPTIONS', 'NSFW_OPTIONS', 'partOf',
+    'changedCount', 'emptyTextParts', 'optionsEquivalent',
     'LAYER_BUDGETS', 'LAYER_ORDER', 'LAYER_TITLES', 'budgetViolations', 'referenceTableMatches', 'SKILL_PREAMBLE',
+    'renderL0', 'renderL1', 'renderL2Layer', 'renderL3', 'renderL4', 'renderL5',
     'SKILL_OVERRIDE_RULES', 'overridesFor', 'ALWAYS_OVERRIDDEN',
     'loadSkillForPrompt', 'dropSection', 'stripFrontmatter', 'DEFAULT_DROP_SECTIONS',
-    // 参数说明已改成从 spec 派生（2026-11-16 批二）：rules-check 直接读结构化数据断言，
-    // 不再正则解析源码 —— 派生之后源码里已经没有那 45 条字面量了。
-    'PARAM_NOTE_GROUPS', 'ALL_PARAM_NOTES', 'activeNotes',
     // 参考图角色标签的交接链路（反推 → 草稿 → 生图槽）：自检要断言「Δ 派生的标签
     // 经过宿主收敛后一字不差」，所以两个收敛函数也得在产物里。
     'coercePanelDraft', 'coerceReferenceSlots',

@@ -120,19 +120,14 @@ export function parseReverseOutput(raw: string): ParsedReverse {
 }
 
 /**
- * 生成要求模型遵守协议的那段指令。
+ * 生成要求模型遵守协议的那段指令（2026-12-19：固定 GPT Image 写法）。
  *
+ * 方言选择器已按老板要求删除，不再接受方言参数；Gemini / Qwen 的目标模型行一并删除。
  * 措辞刻意**短且硬**：实测模型对长指令里的细节遵守率明显下降，
  * 所以这里只保留三件事（一行类型、六个标题、GPT 2.6 的句式要求）。
  */
-export function protocolInstruction(dialect: string = 'gpt'): string {
-  // 第 4 条随方言变：目标模型不同，写法约束就不同（GPT 忌数值 / Gemini 忌长 / Qwen 要分条）。
-  // 2026-11-16 修：这条以前算出来了却没拼进数组，于是三档方言的「目标模型」行恒为 GPT。
-  const targetLine = dialect === 'gemini'
-    ? '4. 目标模型是 Gemini（nano-banana）：短句 + 强指令，一句一个约束，300–800 字。'
-    : dialect === 'qwen'
-      ? '4. 目标模型是 Qwen Image：中文分条，每条以「必须/禁止/优先」开头，800–1500 字。'
-      : '4. 目标模型是 GPT Image 2.6（gpt-image-2.6-flare）：它擅长「可数项」（姿势、道具、光效、纹样、材质），不擅长精确数值——所以写「三色：米白/暖灰/近黑」，不要写十六进制色值；写「大面积留白」，不要写百分比。'
+export function protocolInstruction(): string {
+  const targetLine = '4. 目标模型是 GPT Image 2.6（gpt-image-2.6-flare）：它擅长「可数项」（姿势、道具、光效、纹样、材质），不擅长精确数值——所以写「三色：米白/暖灰/近黑」，不要写十六进制色值；写「大面积留白」，不要写百分比。'
   return [
     '【输出格式】你的回复必须是下面这个形状，第一行就叫「类型」：',
     '',

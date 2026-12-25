@@ -616,7 +616,7 @@ export function toPanelDraft(raw: unknown): PanelDraft | undefined {
  */
 function toReferenceSlots(raw: unknown): ReferenceSlotPlan[] {
   if (!Array.isArray(raw)) return []
-  const roles: ReferenceSlotPlan['role'][] = ['face', 'clothing', 'pose']
+  const roles: ReferenceSlotPlan['role'][] = ['shared', 'own', 'face', 'clothing', 'pose']
   const out: ReferenceSlotPlan[] = []
   const seen = new Set<number>()
   for (const item of raw) {
@@ -626,10 +626,19 @@ function toReferenceSlots(raw: unknown): ReferenceSlotPlan[] {
     const index = typeof source.index === 'number' && Number.isInteger(source.index) ? source.index : 0
     if (index < 1 || index > MAX_PENDING_REFERENCES || seen.has(index)) continue
     if (typeof source.role !== 'string' || !roles.includes(source.role as ReferenceSlotPlan['role'])) continue
-    const label = asString(source.label, '').trim()
+    const label = asString(source.label, '').trim().slice(0, 24)
     if (label === '') continue
+    const parts = Array.isArray(source.parts)
+      ? source.parts.filter((p): p is string => typeof p === 'string').slice(0, 4)
+      : undefined
     seen.add(index)
-    out.push({ index, role: source.role as ReferenceSlotPlan['role'], label, needFullBody: source.needFullBody === true })
+    out.push({
+      index,
+      role: source.role as ReferenceSlotPlan['role'],
+      label,
+      needFullBody: source.needFullBody === true,
+      ...(parts !== undefined && parts.length > 0 ? { parts } : {}),
+    })
   }
   return out
 }

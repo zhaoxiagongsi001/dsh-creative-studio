@@ -9,8 +9,8 @@
  * ③ system + 原图 → 模型（generate.ts）
  * ```
  *
- * 这一层只做编排：不含任何档位字面量，也不含任何口径正文。改语义去 `spec.ts`，
- * 改某层排版去 `layers.ts`，改级联去 `rules.ts`。
+ * 这一层只做编排：不含任何档位字面量，也不含任何口径正文。改语义去 `rules.ts`，
+ * 改某层排版去 `layers.ts`，改级联去 `skill-overrides.ts`。
  *
  * 产物是**结构化**的（`SystemBundle`）：除了给模型的正文，还带各层字符数（预算断言）、
  * 技能状态（界面角标）、Δ（界面说明与断言）。旧调用方只要字符串，用 `buildSystem()`。
@@ -31,8 +31,7 @@ import {
   type SystemLayer,
 } from './layers.ts'
 import { renderL2 } from './rules.ts'
-import type { ReverseOptions } from './spec.ts'
-import { dialectOf } from './spec.ts'
+import type { ReverseOptions } from './params.ts'
 
 /** 一次拼装的产物（需求 §5.3）。 */
 export interface SystemBundle {
@@ -69,11 +68,11 @@ export async function composeSystem(options: ReverseOptions): Promise<SystemBund
 
   const layers: SystemLayer[] = [
     renderL0(),
-    renderL1(delta),
-    renderL2Layer(renderL2(delta, options)),
+    renderL1(options),
+    renderL2Layer(renderL2(options)),
     renderL3(delta),
     renderL4(skill),
-    renderL5(dialectOf(options)),
+    renderL5(),
   ]
 
   return {

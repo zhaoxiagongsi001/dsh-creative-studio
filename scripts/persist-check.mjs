@@ -1,9 +1,6 @@
 /**
- * 反推状态持久化自检：断言「手改过 / 旧版本写脏 / 超大」的存档一律被收敛成能用的值。
- *
- * 为什么值得单独写：这条链路的失败方式是**静默**的。localStorage 是用户能直接改的
- * 明文存储，一个坏字段（比如 `person: "A9"`）如果原样进了界面，表现是「勾选全不亮」
- * 或整块面板白屏 —— 而这两种都很难从现象反推到存档上。
+ * 反推状态持久化自检（2026-12-19 新参数模型）：断言「手改过 / 旧版本写脏 / 超大」的存档
+ * 一律被收敛成能用的值；旧档位存档**参数不换算**、正文与源图保留。
  *
  * 只测纯函数与存储封装（stub 一个 localStorage），不调模型、不用起 DSH。
  * 用法：node scripts/persist-check.mjs
@@ -21,6 +18,7 @@ const {
   coerceStoredImage,
   coerceStudioMode,
   defaultReverseOptions,
+  optionsEquivalent,
   REVERSE_IMAGE_KEY,
   REVERSE_SNAPSHOT_VERSION,
   REVERSE_STATE_KEY,
@@ -40,48 +38,65 @@ function equals(name, actual, expected) {
   check(name, a === b, `${a} !== ${b}`)
 }
 
+/** 构造一组新参数（只改指定部位）。 */
+function optionsOf(patch = {}) {
+  const base = defaultReverseOptions()
+  for (const id of ['face', 'body', 'clothing', 'pose']) {
+    if (patch[id] !== undefined) base.parts[id] = { ...base.parts[id], ...patch[id] }
+  }
+  if (patch.subject !== undefined) base.subject = patch.subject
+  if (patch.modifyText !== undefined) base.modifyText = patch.modifyText
+  if (patch.nsfw !== undefined) base.nsfw = patch.nsfw
+  return base
+}
+
 // ============================================================ 默认值
 
 console.log('\n[默认值]')
 const base = defaultReverseOptions()
-equals('默认只换脸（2026-11-18）', base.person, 'A1')
-equals('默认服装 B1', base.clothing, 'B1')
-equals('默认姿态 C1', base.pose, 'C1')
-equals('默认重绘 D1 保守（2026-11-18）', base.redraw, 'D1')
-equals('默认方言 gpt', base.dialect, 'gpt')
-equals('默认不处理 NSFW', base.nsfw, '')
-equals('默认锁全部六个维度（2026-11-18）', base.locks, ['构图', '光线', '服装', '姿态', '背景', '色调']);
-equals('默认锁脸强度 强（2026-11-18）', base.lockStrength, 'strong')
-check('默认参数是独立对象（可安全改写）', defaultReverseOptions().locks !== base.locks)
+equals('默认主体是人物', base.subject, 'person')
+equals('默认四部位：保留原图', ['face', 'body', 'clothing', 'pose'].map((id) => base.parts[id].source), ['original', 'original', 'original', 'original'])
+equals('默认自填文字为空', ['face', 'body', 'clothing', 'pose'].map((id) => base.parts[id].text), ['', '', '', ''])
+equals('默认不勾单独参考图', ['body', 'clothing', 'pose'].map((id) => base.parts[id].ownRef), [false, false, false])
+equals('默认 NSFW 不处理', base.nsfw, '')
+equals('默认修改要求为空', base.modifyText, '')
+check('默认参数是独立对象（可安全改写）', defaultReverseOptions().parts !== base.parts && defaultReverseOptions().parts.face !== base.parts.face)
+equals('旧字段 dialect / person 不会出现在默认值里', [base.dialect, base.person], [undefined, undefined])
 
 // ============================================================ 参数收敛
 
 console.log('\n[参数收敛：坏值不炸]')
-equals('person 非法值退回默认 A1', coerceReverseOptions({ person: 'A9' }).person, 'A1')
-equals('clothing 非法值退回 B1', coerceReverseOptions({ clothing: 'B7' }).clothing, 'B1')
-equals('lockStrength 非法值退回默认 strong', coerceReverseOptions({ lockStrength: '超强' }).lockStrength, 'strong')
-equals('dialect 非法值退回 gpt', coerceReverseOptions({ dialect: 'openai' }).dialect, 'gpt')
-equals('nsfw 非法值退回空串', coerceReverseOptions({ nsfw: 'L9' }).nsfw, '')
-equals('locks 过滤非法维度', coerceReverseOptions({ locks: ['构图', '心情', '光线'] }).locks, ['构图', '光线'])
-equals('locks 去重', coerceReverseOptions({ locks: ['构图', '构图', '光线'] }).locks, ['构图', '光线'])
-equals('locks 非数组退回空（不继承默认）', coerceReverseOptions({ locks: '构图' }).locks, [])
-// 「生图时带原图」开关 2026-11-08 删除：存档里残留的旧字段不许可视化，
-// 更不许被复活成界面上的一个勾选。
-equals('已删除的 keepSource 字段不会被复活', coerceReverseOptions({ keepSource: true }).keepSource, undefined)
-equals('clothingText 超长截断', coerceReverseOptions({ clothingText: 'x'.repeat(999) }).clothingText.length, 300)
-equals('cards 非数组退回空', coerceReverseOptions({ cards: 'x' }).cards, [])
-equals('cards 缺 name 的条目被丢', coerceReverseOptions({ cards: [{ why: '没有名字' }] }).cards, [])
-equals(
-  'cards 超过 8 张截断',
-  coerceReverseOptions({ cards: Array.from({ length: 12 }, (_, i) => ({ name: `卡${i}`, why: '理由' })) }).cards.length,
-  8,
-)
-equals(
-  'cards 字段收敛',
-  coerceReverseOptions({ cards: [{ name: ' 暖阳胶感 ', why: 'w', fragment: 'f' }] }).cards,
-  [{ name: '暖阳胶感', why: 'w', fragment: 'f' }],
-)
-equals('原始值是 null 也能收敛', coerceReverseOptions(null).person, 'A1')
+equals('subject 非法值退回人物', coerceReverseOptions({ subject: 'robot' }).subject, 'person')
+equals('subject 非人物原样保留', coerceReverseOptions({ subject: 'other' }).subject, 'other')
+equals('非法 source 退回 original', coerceReverseOptions({ parts: { face: { source: 'AI', text: 'x', ownRef: false } } }).parts.face.source, 'original')
+equals('source=reference / text 保留', [coerceReverseOptions({ parts: { face: { source: 'reference' } } }).parts.face.source, coerceReverseOptions({ parts: { face: { source: 'text', text: '鹅蛋脸' } } }).parts.face.source], ['reference', 'text'])
+equals('脸不能勾单独参考图（ownRef 被忽略）', coerceReverseOptions({ parts: { face: { source: 'reference', ownRef: true } } }).parts.face.ownRef, false)
+equals('身材 / 服装 / 姿势可勾单独参考图', ['body', 'clothing', 'pose'].map((id) => coerceReverseOptions({ parts: { [id]: { source: 'reference', ownRef: true } } }).parts[id].ownRef), [true, true, true])
+equals('缺部位时用默认补齐', coerceReverseOptions({ parts: { face: { source: 'reference' } } }).parts.pose, { source: 'original', text: '', ownRef: false })
+equals('原始值是 null 也能收敛', coerceReverseOptions(null).subject, 'person')
+equals('已删除的旧字段（person/clothing/cards/dialect）不会被复活', [coerceReverseOptions({ person: 'A1', cards: [], dialect: 'gemini', lockStrength: 'strong' }).person, coerceReverseOptions({ person: 'A1' }).cards, coerceReverseOptions({ dialect: 'qwen' }).dialect, coerceReverseOptions({ lockStrength: 'strong' }).lockStrength], [undefined, undefined, undefined, undefined])
+equals('自填文字去掉首尾空白', coerceReverseOptions({ parts: { face: { source: 'text', text: '  鹅蛋脸  ' } } }).parts.face.text, '鹅蛋脸')
+equals('自填文字截断到 1000', coerceReverseOptions({ parts: { face: { source: 'text', text: 'x'.repeat(1500) } } }).parts.face.text.length, 1000)
+equals('修改要求去掉首尾空白', coerceReverseOptions({ subject: 'other', modifyText: '  改成油画风格  ' }).modifyText, '改成油画风格')
+equals('修改要求截断到 2000', coerceReverseOptions({ subject: 'other', modifyText: 'x'.repeat(3000) }).modifyText.length, 2000)
+equals('nsfw 三档：不处理 / 轻度 / 中度', ['', 'mild', 'moderate'].map((tier) => coerceReverseOptions({ nsfw: tier }).nsfw), ['', 'mild', 'moderate'])
+equals('nsfw 旧档位 L1/L2/L3 不再认（退回不处理）', ['L1', 'L2', 'L3'].map((tier) => coerceReverseOptions({ nsfw: tier }).nsfw), ['', '', ''])
+
+// ============================================================ 新旧参数的等价判定
+
+console.log('\n[参数等价判定（参数已改标记）]')
+check('同一份选项与自身等价', optionsEquivalent(base, defaultReverseOptions()))
+check('改了自填文字 → 不等价', !optionsEquivalent(optionsOf({ face: { source: 'text', text: '鹅蛋脸' } }), optionsOf({ face: { source: 'text', text: '方脸' } })))
+check('切走再切回（未启用的 text 残留）仍等价', optionsEquivalent(optionsOf({ face: { source: 'reference', text: '残留' } }), optionsOf({ face: { source: 'reference' } })))
+check('未启用的 ownRef 残留不判不等价（source 不是参考图）', optionsEquivalent(optionsOf({ clothing: { source: 'original', ownRef: true } }), defaultReverseOptions()))
+check('启用中的 ownRef 改了 → 不等价', !optionsEquivalent(optionsOf({ clothing: { source: 'reference', ownRef: false } }), optionsOf({ clothing: { source: 'reference', ownRef: true } })))
+check('人物下改 NSFW 轻度 → 不等价', !optionsEquivalent(optionsOf({ nsfw: 'mild' }), defaultReverseOptions()))
+check('非人物只比较 modifyText（四部位与 NSFW 不参与）', optionsEquivalent(
+  { subject: 'other', parts: { face: { source: 'reference', text: '', ownRef: false }, body: { source: 'original', text: '', ownRef: false }, clothing: { source: 'original', text: '', ownRef: false }, pose: { source: 'original', text: '', ownRef: false } }, modifyText: '油画', nsfw: '' },
+  { subject: 'other', parts: { face: { source: 'text', text: 'x', ownRef: false }, body: { source: 'reference', text: '', ownRef: true }, clothing: { source: 'original', text: '', ownRef: false }, pose: { source: 'original', text: '', ownRef: false } }, modifyText: ' 油画 ', nsfw: 'moderate' },
+))
+check('旧形状（没有 subject/parts）永远不和新参数判等价', !optionsEquivalent({ person: 'A1', clothing: 'B1', dialect: 'gpt' }, defaultReverseOptions()))
+check('undefined（旧结果没存参数）不判不等价', optionsEquivalent(undefined, defaultReverseOptions()))
 
 // ============================================================ 快照收敛
 
@@ -89,7 +104,7 @@ console.log('\n[快照收敛]')
 check('非对象返回 undefined（按没有存档处理）', coerceReverseSnapshot('nonsense') === undefined)
 check('数组返回 undefined', coerceReverseSnapshot([]) === undefined)
 equals('空对象的版本号被写回', coerceReverseSnapshot({}).version, REVERSE_SNAPSHOT_VERSION)
-equals('空对象给默认参数', coerceReverseSnapshot({}).options.person, 'A1')
+equals('空对象给默认参数（人物 + 四项原图）', [coerceReverseSnapshot({}).options.subject, coerceReverseSnapshot({}).options.parts.face.source], ['person', 'original'])
 check('空对象没有结果', coerceReverseSnapshot({}).result === null)
 equals('正文为空的 result 当作没有', coerceReverseSnapshot({ result: { text: '   ' } }).result, null)
 equals(
@@ -112,17 +127,49 @@ equals(
   coerceReverseSnapshot({ result: { text: '正文', warnings: Array.from({ length: 20 }, (_, i) => `w${i}`) } }).result.warnings.length,
   10,
 )
-equals(
-  '尺寸缺高时整块丢掉',
-  coerceReverseSnapshot({ meta: { width: 800 } }).meta,
-  null,
-)
-equals(
-  '尺寸有效时保留',
-  coerceReverseSnapshot({ meta: { width: 800, height: 600, aspect: '4:3' } }).meta,
-  { width: 800, height: 600, aspect: '4:3' },
-)
+equals('尺寸缺高时整块丢掉', coerceReverseSnapshot({ meta: { width: 800 } }).meta, null)
+equals('尺寸有效时保留', coerceReverseSnapshot({ meta: { width: 800, height: 600, aspect: '4:3' } }).meta, { width: 800, height: 600, aspect: '4:3' })
 equals('hasImage 只认布尔', coerceReverseSnapshot({ hasImage: 'yes' }).hasImage, false)
+
+// 新槽位标签：shared/own + 较长 label 原样保留；旧 face/clothing/pose 兼容
+const slots = coerceReverseSnapshot({ result: { text: '正文', referenceSlots: [
+  { index: 1, role: 'shared', label: '主参考图（脸·身材）', parts: ['face', 'body'] },
+  { index: 2, role: 'own', label: '服装参考图', parts: ['clothing'] },
+  { index: 3, role: 'face', label: '面部', needFullBody: true },
+] } }).result.referenceSlots
+equals('新槽位：shared / own 与长标签保住', [slots[0].role, slots[0].label, slots[0].parts, slots[1].label], ['shared', '主参考图（脸·身材）', ['face', 'body'], '服装参考图'])
+equals('旧槽位：face/needFullBody 兼容读取', [slots[2].role, slots[2].label, slots[2].needFullBody], ['face', '面部', true])
+
+// 版本 3 旧存档（A/B/C/D 档位 + 建议卡）：参数不换算，回新默认；正文/源图/失败标记保留
+equals('存档版本号（改它会清一次参数）', REVERSE_SNAPSHOT_VERSION, 4)
+const oldResult = {
+  text: '# 0 - 任务目标\n老正文', chars: 12, type: '人像 · 写真', typeSource: 'model', provider: 'p', model: 'm', elapsedMs: 1, warnings: [],
+  options: { person: 'A3', clothing: 'B2', locks: ['构图'], dialect: 'gemini' },
+  referenceSlots: [{ index: 1, role: 'face', label: '面部', needFullBody: true }, { index: 2, role: 'clothing', label: '服装', needFullBody: false }],
+}
+const legacy = coerceReverseSnapshot({ version: 3, options: { person: 'A3', clothing: 'B2', locks: ['构图'], nsfw: 'L2', extra: '旧追加要求' }, result: oldResult, hasImage: true, error: { title: '旧失败', detail: '' } })
+equals('版本 3 存档：参数重置为新默认（人物 + 四项原图）', [legacy.options.subject, legacy.options.parts.face.source, legacy.options.parts.clothing.source, legacy.options.nsfw, legacy.options.modifyText], ['person', 'original', 'original', '', ''])
+equals('版本 3 存档：旧档位字段不存在', [legacy.options.person, legacy.options.dialect, legacy.options.locks], [undefined, undefined, undefined])
+equals('版本 3 存档：正文照样保住', legacy.result.text.startsWith('# 0 - 任务目标'), true)
+equals('版本 3 存档：旧结果的 options 被丢弃（不拿旧档位当新参数比较）', legacy.result.options, undefined)
+equals('版本 3 存档：旧槽位标签可读', legacy.result.referenceSlots.map((s) => s.label), ['面部', '服装'])
+equals('版本 3 存档：失败标记 / 有图标记保留', [legacy.error.title, legacy.hasImage], ['旧失败', true])
+check('版本 3 存档：新默认与当前选项等价（不误报参数已改）', optionsEquivalent(legacy.result.options, legacy.options))
+// 版本 2 存档的 pendingCards 键被忽略
+const v2 = coerceReverseSnapshot({ version: 2, options: { person: 'A3', cards: [{ name: '暖阳胶感' }] }, pendingCards: ['portrait-warm-film'] })
+equals('版本 2 存档：人物档回默认', v2.options.subject, 'person')
+check('版本 2 存档：pendingCards 键被忽略（自动勾选机制已删）', v2.pendingCards === undefined)
+
+// 当前版本：新参数与新结果 options 原样往返；改过参数能判出来
+const currentOpts = optionsOf({ face: { source: 'reference' }, clothing: { source: 'reference', ownRef: true }, nsfw: 'mild' })
+const currentSnap = coerceReverseSnapshot({
+  version: 4,
+  options: currentOpts,
+  result: { text: '# 0 - 任务目标\n新正文', ...oldResult, options: currentOpts },
+})
+equals('版本 4：参数保住（reference / ownRef / nsfw）', [currentSnap.options.parts.face.source, currentSnap.options.parts.clothing.ownRef, currentSnap.options.nsfw], ['reference', true, 'mild'])
+check('版本 4：结果里的参数保住并与当前参数等价', currentSnap.result.options !== undefined && optionsEquivalent(currentSnap.result.options, currentSnap.options))
+check('版本 4：改一个部位后不等价（界面显示「参数已改」）', !optionsEquivalent(currentSnap.result.options, optionsOf({ face: { source: 'reference' }, clothing: { source: 'reference', ownRef: false }, nsfw: 'mild' })))
 
 // ============================================================ 源图收敛
 
@@ -159,18 +206,20 @@ equals('存档键名固定（改键名 = 老数据全丢）', REVERSE_STATE_KEY,
 equals('图片键名独立', REVERSE_IMAGE_KEY, 'dsh-creative.reverse.image.v1')
 equals('模式键名固定', STUDIO_MODE_KEY, 'dsh-creative.studio.mode.v1')
 
+const roundOpts = optionsOf({ face: { source: 'reference' }, body: { source: 'text', text: '高挑匀称' }, clothing: { source: 'reference', ownRef: true }, nsfw: 'moderate' })
 const written = persist.saveReverseSnapshot({
   version: REVERSE_SNAPSHOT_VERSION,
-  options: { ...defaultReverseOptions(), person: 'A2', locks: ['构图'] },
-  result: { text: '# 0 - 任务目标\n正文', chars: 12, type: '人像 · 写真', typeSource: 'model', provider: 'p', model: 'm', elapsedMs: 1234, warnings: [] },
+  options: roundOpts,
+  result: { text: '# 0 - 任务目标\n正文', chars: 12, type: '人像 · 写真', typeSource: 'model', provider: 'p', model: 'm', elapsedMs: 1234, warnings: [], options: roundOpts, referenceSlots: [{ index: 1, role: 'shared', label: '主参考图（脸）', parts: ['face'] }, { index: 2, role: 'own', label: '服装参考图', parts: ['clothing'] }] },
   meta: { width: 800, height: 600, aspect: '4:3' },
   hasImage: true,
   updatedAt: 1,
 })
 check('快照写成功', written === true)
 const loaded = persist.loadReverseSnapshot()
-equals('往返：参数保住', loaded.options.person, 'A2')
-equals('往返：锁定保住', loaded.options.locks, ['构图'])
+equals('往返：参数保住', [loaded.options.parts.face.source, loaded.options.parts.body.text, loaded.options.parts.clothing.ownRef, loaded.options.nsfw], ['reference', '高挑匀称', true, 'moderate'])
+equals('往返：结果里的参数保住且与当前等价', loaded.result.options !== undefined && optionsEquivalent(loaded.result.options, loaded.options), true)
+equals('往返：新槽位标签保住', loaded.result.referenceSlots.map((s) => `${s.index} ${s.label}`), ['1 主参考图（脸）', '2 服装参考图'])
 equals('往返：正文保住', loaded.result.text.startsWith('# 0 - 任务目标'), true)
 equals('往返：尺寸保住', loaded.meta, { width: 800, height: 600, aspect: '4:3' })
 equals('没有图时 image 是空串', loaded.image, '')
@@ -186,42 +235,14 @@ equals('模式能读回来', persist.loadStudioMode(), 'image')
 // 手改坏 JSON：不能抛，按「没有存档」处理
 store.set(REVERSE_STATE_KEY, '{ 这不是 JSON')
 const broken = persist.loadReverseSnapshot()
-equals('坏 JSON 退回默认参数', broken.options.person, 'A1')
+equals('坏 JSON 退回默认参数（人物 + 四项原图）', [broken.options.subject, broken.options.parts.pose.source], ['person', 'original'])
 check('坏 JSON 没有结果', broken.result === null)
-
-// 老版本存档（版本号 1，只认识一部分字段）：2026-11-18 改默认值时约定
-// **参数一次性重置为新默认**，但正文 / 结果 / 尺寸必须留住（升级不该顺手清掉刚反推的东西）。
-store.set(REVERSE_STATE_KEY, JSON.stringify({
-  version: 1,
-  options: { person: 'A3', clothing: 'B2', locks: ['构图'] },
-  result: { text: '# 0 - 任务目标\n老正文', chars: 12, type: '', typeSource: 'none', provider: '', model: '', elapsedMs: 1, warnings: [] },
-}))
-const legacy = persist.loadReverseSnapshot()
-equals('版本 1 存档：参数重置为新默认', legacy.options.person, 'A1')
-equals('版本 1 存档：服装也回到默认 B1', legacy.options.clothing, 'B1')
-equals('版本 1 存档：锁定回到默认六项', legacy.options.locks, ['构图', '光线', '服装', '姿态', '背景', '色调'])
-equals('版本 1 存档：正文照样保住', legacy.result.text.startsWith('# 0 - 任务目标'), true)
-
-// 版本 2 存档（2026-11-18 那版）：那时反推结束会把模型/本地推断推荐的卡片**自动勾上**，
-// 存档里还留着 `pendingCards` 待消费标记。老板 2026-11-22 要求「启动去掉默认，需要时我自己勾选」，
-// 于是版本推到 3：参数（含 cards）一次性重置，历史自动勾的卡不该在他升级后继续亮着。
-equals('存档版本号（改它会清一次参数）', REVERSE_SNAPSHOT_VERSION, 3)
-store.set(REVERSE_STATE_KEY, JSON.stringify({
-  version: 2,
-  options: { person: 'A3', cards: [{ name: '暖阳胶感', why: '暖调窗光' }] },
-  result: null,
-  pendingCards: ['portrait-warm-film'],
-}))
-const v2 = persist.loadReverseSnapshot()
-equals('版本 2 存档：参数重置（历史自动勾的卡不再恢复）', v2.options.cards, [])
-equals('版本 2 存档：人物档也回默认', v2.options.person, 'A1')
-check('版本 2 存档：pendingCards 键被忽略（自动勾选机制已删）', v2.pendingCards === undefined)
 
 // 存储被禁用（隐私模式）
 const saved = globalThis.localStorage
 delete globalThis.localStorage
 const disabled = persist.loadReverseSnapshot()
-equals('没有 localStorage 时返回默认值', disabled.options.person, 'A1')
+equals('没有 localStorage 时返回默认值', disabled.options.subject, 'person')
 check('没有 localStorage 时写返回 false', persist.saveReverseSnapshot({
   version: REVERSE_SNAPSHOT_VERSION,
   options: defaultReverseOptions(),
@@ -234,9 +255,8 @@ globalThis.localStorage = saved
 
 // ============================================================ 页面加载的运行态判定
 //
-// 2026-11-08 修「跑到一半切走就被取消」时新增：反推现在挂在模块作用域的执行体上，
-// 页面刷新 / 关窗仍会打断它 —— 那一次要靠快照里的 inflight 标记识别成「被中断」，
-// 而不是安静地回到空面板（用户会以为白花了 175 秒且毫无解释）。
+// 反推现在挂在模块作用域的执行体上；页面刷新 / 关窗仍会打断它 —— 那一次要靠快照里的
+// inflight 标记识别成「被中断」，而不是安静地回到空面板。
 
 console.log('\n[页面加载的运行态判定]')
 const { resolveBootRun, patchReverseSnapshot, emptyReverseSnapshot, MAX_INTERRUPTED_MS } = mod
@@ -277,10 +297,11 @@ equals(
 )
 
 // 两个写者合并：面板写参数、执行体写结果，谁后写都不许抹掉对方的字段
-persist.patchReverseSnapshot({ options: { ...defaultReverseOptions(), dialect: 'qwen' } })
+persist.saveReverseSnapshot({ ...persist.emptyReverseSnapshot() })
+persist.patchReverseSnapshot({ options: optionsOf({ nsfw: 'mild', pose: { source: 'text', text: '侧身站立' } }) })
 persist.patchReverseSnapshot({ result: sampleResult, inflight: null })
 const merged = persist.loadReverseSnapshot()
-equals('patch：后写结果不影响已写参数', merged.options.dialect, 'qwen')
+equals('patch：后写结果不影响已写参数', [merged.options.nsfw, merged.options.parts.pose.text], ['mild', '侧身站立'])
 equals('patch：参数写入不抹掉结果', merged.result?.type, '人像 · 写真')
 equals('patch：结果写入后中断标记被清掉', merged.inflight, null)
 

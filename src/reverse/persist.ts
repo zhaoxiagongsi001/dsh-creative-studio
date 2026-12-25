@@ -31,42 +31,10 @@
  *      只是下次挂载恢复不回来。只在控制台留一条 warn。
  */
 import type { ReferenceSlotPlan, ReverseOptions } from '../client/types.ts'
-import {
-  DEFAULT_LOCK_DIMENSIONS,
-  LOCK_DIMENSIONS,
-  PERSON_IDS,
-  CLOTHING_IDS,
-  POSE_IDS,
-  REDRAW_IDS,
-  LOCK_STRENGTH_IDS,
-  NSFW_IDS,
-  DIALECT_IDS,
-  defaultOf,
-  personOf,
-  clothingOf,
-  poseOf,
-  redrawOf,
-  lockStrengthOf,
-  nsfwOf,
-  dialectOf,
-} from './spec.ts'
+import { coerceReverseOptions, defaultReverseOptions } from './params.ts'
 
-/**
- * 六个锁定维度（顺序即界面顺序）。
- *
- * **定义已搬到 `spec.ts`**（档位单一事实源，2026-11-16 重构）：持久化层与界面
- * 曾经各存一份清单，安静漂移的后果是「存档里的维度名不在界面上，勾不出也取消不了」。
- * 这里只做转发，保证老调用方不用改。
- */
-export { LOCK_DIMENSIONS }
-
-/**
- * 默认勾选的锁定维度。
- *
- * **值来自 `spec.ts` 的 `DEFAULT_LOCK_DIMENSIONS`**（2026-11-18）：以前这里另抄一份
- * 四维数组，「默认全锁」这类改动要改两处、漏一处就出现「界面说锁了 6 项、提示词只锁 4 项」。
- */
-export const DEFAULT_LOCKS: readonly string[] = DEFAULT_LOCK_DIMENSIONS
+// 参数模型与收敛的唯一定义在 `params.ts`（2026-12-19 重构）；这里转出给宿主与自检用。
+export { coerceReverseOptions, defaultReverseOptions }
 
 /** 参数 + 正文 + 尺寸那条键。 */
 export const REVERSE_STATE_KEY = 'dsh-creative.reverse.state.v1'
@@ -83,21 +51,17 @@ export const STUDIO_MODE_KEY = 'dsh-creative.studio.mode.v1'
  * 所以旧存档里的参数**一次性丢弃重置**（正文、源图、结果照常保留）——
  * 否则用户看到的还是上次手动选的那套，默认值改了等于没改。
  *
- * `3`（2026-11-22）：**去掉「建议卡自动勾选」**。老板要求「启动去掉默认，需要时我自己勾选」，
- * 于是反推回来自动勾上模型推荐卡的那套机制（存档里的 `pendingCards` 待消费标记）整体删除；
- * 版本号跟着 +1，让历史存档里被自动勾上的卡片随参数重置一次性清掉 ——
- * 否则他升级后打开面板仍然看到几张自己没点过的卡亮着，等于没改。
+ * `3`（2026-11-22）：**去掉「建议卡自动勾选」**。
+ *
+ * `4`（2026-12-19）：图→词整体重构为新参数模型（主体 + 四部位来源 + NSFW 三档 / 非人物修改要求）。
+ * 旧 A/B/C/D 档位与新四部位无法逐项对应，**参数不换算**：`stale` 存档一律回新默认（人物 +
+ * 四部位保留原图 + NSFW 不处理）；源图、结果正文、失败 / 中断标记照常保留。旧结果里的
+ * `options` 也随旧档位语义一起丢弃（不能拿它当新参数比「参数已改」）。
  */
-export const REVERSE_SNAPSHOT_VERSION = 3
+export const REVERSE_SNAPSHOT_VERSION = 4
 
 /** 正文长度上限（与 `draft-store.ts` 的 `MAX_DRAFT_PROMPT` 同口径）。 */
 export const MAX_SNAPSHOT_TEXT = 20000
-/** 参数里那些自由文本（服装描述 / 姿态描述 / 追加要求）的长度上限。 */
-export const MAX_SNAPSHOT_OPTION_TEXT = 300
-/** 单张卡片片段的长度上限。 */
-export const MAX_SNAPSHOT_FRAGMENT = 2000
-/** 最多记住多少张建议卡片。 */
-export const MAX_SNAPSHOT_CARDS = 8
 /** 记住的警告条数。 */
 export const MAX_SNAPSHOT_WARNINGS = 10
 /**
@@ -257,97 +221,15 @@ function sourceOf(value: unknown): SnapshotSource {
 }
 
 /**
- * 一份默认参数（与面板首屏一致）。
- *
- * 刻意放在这一层：持久化要给出「读不到时用什么」，两处各写一份迟早漂移。
- * @returns 全新的默认参数对象（每次调用都是新数组，调用方可以随手改）。
- */
-export function defaultReverseOptions(): ReverseOptions {
-  return {
-    // 每个字段都从 spec 的 defaultId 取 —— 默认值的**唯一**来源。
-    person: defaultOf('person') as ReverseOptions['person'],
-    clothing: defaultOf('clothing') as ReverseOptions['clothing'],
-    pose: defaultOf('pose') as ReverseOptions['pose'],
-    redraw: defaultOf('redraw') as ReverseOptions['redraw'],
-    lockStrength: defaultOf('lockStrength') as ReverseOptions['lockStrength'],
-    ageText: '',
-    locks: [...DEFAULT_LOCK_DIMENSIONS],
-    cards: [],
-    nsfw: defaultOf('nsfw') as ReverseOptions['nsfw'],
-    dialect: defaultOf('dialect') as ReverseOptions['dialect'],
-    extra: '',
-  }
-}
-
-/** 收敛建议卡片：名字必填，其余可缺；形状不对的条目直接丢。 */
-function coerceCards(raw: unknown): Array<{ name: string; why: string; fragment?: string }> {
-  if (!Array.isArray(raw)) return []
-  const out: Array<{ name: string; why: string; fragment?: string }> = []
-  for (const item of raw) {
-    if (out.length >= MAX_SNAPSHOT_CARDS) break
-    if (typeof item !== 'object' || item === null) continue
-    const source = item as Record<string, unknown>
-    const name = textOf(source.name, 40).trim()
-    if (name === '') continue
-    const fragment = textOf(source.fragment, MAX_SNAPSHOT_FRAGMENT).trim()
-    out.push({
-      name,
-      why: textOf(source.why, MAX_SNAPSHOT_OPTION_TEXT),
-      ...fragment === '' ? {} : { fragment },
-    })
-  }
-  return out
-}
-
-/**
- * 把任意来源的参数收敛成一份可直接用的 {@link ReverseOptions}。
- * @param raw - 本地存储里读出来的 `options`。
- * @returns 全字段齐备的参数（缺的用默认值补）。
- */
-export function coerceReverseOptions(raw: unknown): ReverseOptions {
-  const base = defaultReverseOptions()
-  const source = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>
-
-  const locks: string[] = []
-  if (Array.isArray(source.locks)) {
-    for (const item of source.locks) {
-      if (typeof item !== 'string') continue
-      if (!LOCK_DIMENSIONS.includes(item)) continue
-      if (locks.includes(item)) continue
-      locks.push(item)
-    }
-  }
-
-  return {
-    // 枚举白名单来自 `spec.ts`（档位单一事实源），不再手抄一份 —— 手抄那份一旦漂移，
-    // 表现是「界面能选、存档却被收敛回默认」，而且没有任何断言知道它漂了。
-    // 兜底值也从 `spec.ts` 取（`personOf(base)` 等），默认值只写在 spec 一处。
-    person: oneOf(source.person, PERSON_IDS, personOf(base)),
-    clothing: oneOf(source.clothing, CLOTHING_IDS, clothingOf(base)),
-    clothingText: textOf(source.clothingText, MAX_SNAPSHOT_OPTION_TEXT),
-    pose: oneOf(source.pose, POSE_IDS, poseOf(base)),
-    poseText: textOf(source.poseText, MAX_SNAPSHOT_OPTION_TEXT),
-    redraw: oneOf(source.redraw, REDRAW_IDS, redrawOf(base)),
-    lockStrength: oneOf(source.lockStrength, LOCK_STRENGTH_IDS, lockStrengthOf(base)),
-    // 年龄口径是「成年」这类短词，不是自由文本。
-    ageText: textOf(source.ageText, 40),
-    locks,
-    cards: coerceCards(source.cards),
-    nsfw: oneOf(source.nsfw, NSFW_IDS, nsfwOf(base)),
-    dialect: oneOf(source.dialect, DIALECT_IDS, dialectOf(base)),
-    extra: textOf(source.extra, MAX_SNAPSHOT_OPTION_TEXT),
-  }
-}
-
-/**
  * 收敛「参考图角色标签」。
  *
- * 与宿主 `draft-store.ts` 的那份同口径（角色三种、编号 1–16、label 限长、编号不重排），
- * 但这里**丢了也不影响反推结果展示** —— 它只用于「用这段去生图」时给槽位打标签。
+ * 与宿主 `draft-store.ts` 的那份同口径：新结果是 `shared` / `own`（label 可到 20 字），
+ * 旧归档里的 `face` / `clothing` / `pose` 也照常读出来（设计稿 §8：旧槽位标签能读就显示）。
+ * 编号保持原样、不重排；丢了也不影响反推结果展示。
  */
 function coerceSnapshotReferenceSlots(raw: unknown): ReferenceSlotPlan[] {
   if (!Array.isArray(raw)) return []
-  const roles: ReferenceSlotPlan['role'][] = ['face', 'clothing', 'pose']
+  const roles: ReferenceSlotPlan['role'][] = ['shared', 'own', 'face', 'clothing', 'pose']
   const out: ReferenceSlotPlan[] = []
   const seen = new Set<number>()
   for (const item of raw) {
@@ -357,16 +239,28 @@ function coerceSnapshotReferenceSlots(raw: unknown): ReferenceSlotPlan[] {
     const index = intOf(source.index, 16)
     if (index < 1 || seen.has(index)) continue
     if (typeof source.role !== 'string' || !roles.includes(source.role as ReferenceSlotPlan['role'])) continue
-    const label = textOf(source.label, 8).trim()
+    const label = textOf(source.label, 24).trim()
     if (label === '') continue
     seen.add(index)
-    out.push({ index, role: source.role as ReferenceSlotPlan['role'], label, needFullBody: source.needFullBody === true })
+    const parts = Array.isArray(source.parts)
+      ? source.parts.filter((p): p is string => typeof p === 'string').slice(0, 4)
+      : undefined
+    out.push({
+      index,
+      role: source.role as ReferenceSlotPlan['role'],
+      label,
+      needFullBody: source.needFullBody === true,
+      ...(parts !== undefined && parts.length > 0 ? { parts } : {}),
+    })
   }
   return out
 }
 
-/** 收敛一份结果；正文为空的直接当作「没有结果」（恢复一个空壳没有意义）。 */
-function coerceResult(raw: unknown): ReverseSnapshotResult | null {
+/**
+ * 收敛一份结果；正文为空的直接当作「没有结果」（恢复一个空壳没有意义）。
+ * @param dropOptions - 旧版本快照（参数不换算）时要丢掉旧档位语义的 options
+ */
+function coerceResult(raw: unknown, dropOptions = false): ReverseSnapshotResult | null {
   if (typeof raw !== 'object' || raw === null) return null
   const source = raw as Record<string, unknown>
   const text = textOf(source.text, MAX_SNAPSHOT_TEXT)
@@ -381,8 +275,9 @@ function coerceResult(raw: unknown): ReverseSnapshotResult | null {
     elapsedMs: intOf(source.elapsedMs, 3_600_000),
     warnings: textsOf(source.warnings, MAX_SNAPSHOT_WARNINGS, 300),
     referenceSlots: coerceSnapshotReferenceSlots(source.referenceSlots),
-    // 旧存档没有这份快照 → 保持 undefined（界面据此不做「参数已改」判定）。
-    ...(source.options === undefined ? {} : { options: coerceReverseOptions(source.options) }),
+    // 新存档没有这份快照 → 保持 undefined（界面据此不做「参数已改」判定）；
+    // 旧存档（dropOptions）也丢掉它：旧档位选项不能拿来当新参数参与比较。
+    ...(dropOptions || source.options === undefined ? {} : { options: coerceReverseOptions(source.options) }),
   }
 }
 
@@ -434,7 +329,7 @@ export function coerceReverseSnapshot(raw: unknown): ReverseSnapshot | undefined
   return {
     version: REVERSE_SNAPSHOT_VERSION,
     options: stale ? defaultReverseOptions() : coerceReverseOptions(source.options),
-    result: coerceResult(source.result),
+    result: coerceResult(source.result, stale),
     meta: coerceMeta(source.meta),
     hasImage: boolOf(source.hasImage, false),
     // 两个是 2026-11-08 新增：中断标记、失败信息。
