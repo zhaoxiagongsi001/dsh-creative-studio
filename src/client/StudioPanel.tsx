@@ -19,6 +19,7 @@ import { ImageGenPanel } from './ImageGenPanel.tsx'
 import { ReversePane } from './ReversePane.tsx'
 import { apiPath, createHttpBackend } from './api.ts'
 import { loadStudioMode, saveStudioMode } from '../reverse/persist.ts'
+import { PLUGIN_VERSION } from '../shared/version.ts'
 import type { Backend, ReferenceSlotPlan } from './types.ts'
 
 /** 宿主健康检查路径。与 `src/index.ts` 的 `API.health` 必须字面一致。 */
@@ -233,12 +234,19 @@ export function StudioPanel(): React.JSX.Element {
       )}
 
       {/*
-       * 顶栏：标题 · 一句话说明 · 模式切换（2026-11-16 老板截图 ①：模式切换从右上角
-       * 挪到「成品图」右边）。理由：那两颗按钮是**整块面板的导航**，不是右侧预览区的
+       * 顶栏：标题 · 版本号 · 一句话说明 · 模式切换。
+       * 2026-12-25 老板拍板方案 A：标题旁加只读版本胶囊，两模式共用，排查「界面跑的是哪一版」不用先开连接配置。
+       * 2026-11-16 老板截图 ①：模式切换从右上角挪到「成品图」右边。理由：那两颗按钮是**整块面板的导航**，不是右侧预览区的
        * 工具栏；与标题排在一起，视线从左到右一条线读完，右上角留白也不再悬着两个控件。
        */}
       <div className={styles.topBar} data-studio-topbar>
         <span className={styles.title}>图像创作</span>
+        <span
+          className={styles.version}
+          title={`当前加载的插件版本 v${PLUGIN_VERSION}`}
+        >
+          v{PLUGIN_VERSION}
+        </span>
         <span className={styles.sub}>
           {mode === 'word' ? '参考图 → 六段提示词' : '提示词 → 成品图'}
         </span>

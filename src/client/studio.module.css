@@ -51,6 +51,26 @@
   white-space: nowrap;
 }
 
+/* 顶栏版本胶囊（2026-12-25，方案 A）。
+ * 放在标题后、说明前：两模式共用顶栏，版本号在视线第一落点；只读元信息，不是按钮。
+ * 浅灰底 + 次级字色沿用 DSH 令牌，深浅主题自动适配；不缩不换行（空间不足先省略 .sub）。 */
+.version {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: var(--dsw-alias-bg-multi-select);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .sub {
   font-size: 12.5px;
   color: var(--dsw-alias-label-secondary);

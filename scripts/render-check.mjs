@@ -175,6 +175,32 @@ const panel = render(h(clientExports.StudioPanel), 'StudioPanel 首帧')
 checkContains(panel, '图像创作', '面板标题「图像创作」')
 checkContains(panel, '图 → 词', '顶栏有「图 → 词」模式按钮')
 checkContains(panel, '词 → 图', '顶栏有「词 → 图」模式按钮')
+// 2026-12-25 v0.6.2：顶栏标题旁显示版本号（老板拍板方案 A）。
+{
+  const versionTag = `v${manifest.version}`
+  checkContains(panel, `>${versionTag}</span>`, '顶栏显示当前插件版本号（标题旁版本胶囊）')
+  const titleAt = panel.indexOf('>图像创作</span>')
+  const versionAt = panel.indexOf(`>${versionTag}</span>`)
+  const subAt = panel.indexOf('>参考图 → 六段提示词</span>')
+  const modeAt = panel.indexOf('>图 → 词</button>')
+  check(
+    '版本号位于标题之后、说明文字与模式切换之前',
+    titleAt >= 0 && versionAt > titleAt && subAt > versionAt && modeAt > subAt,
+    `title=${titleAt} version=${versionAt} sub=${subAt} mode=${modeAt}`,
+  )
+  checkContains(panel, `title="当前加载的插件版本 ${versionTag}"`, '版本胶囊悬停提示写明「当前加载的插件版本」')
+  const studioSrc = readFileSync(path.join(root, 'src', 'client', 'StudioPanel.tsx'), 'utf8')
+  check(
+    '版本号读共享常量（不写死字面量）',
+    /import\s*\{\s*PLUGIN_VERSION\s*\}\s*from\s*['"]\.\.\/shared\/version\.ts['"]/.test(studioSrc) && /v\{PLUGIN_VERSION\}/.test(studioSrc),
+  )
+  const versionOpen = studioSrc.match(/<span\b[^>]*className=\{styles\.version\}[^>]*>/)?.[0] ?? ''
+  check('版本胶囊是只读 span（不是按钮、无交互属性）', versionOpen !== '' && !/onClick|tabIndex|role=|onKey/.test(versionOpen), versionOpen)
+  const topBarAt = studioSrc.indexOf('<div className={styles.topBar}')
+  const modeBranchAt = studioSrc.indexOf("mode === 'word' ? (")
+  const versionSourceAt = studioSrc.indexOf('className={styles.version}')
+  check('版本胶囊在顶栏内且位于模式分支之外（两模式共用）', topBarAt >= 0 && versionSourceAt > topBarAt && versionSourceAt < modeBranchAt, `topBar=${topBarAt} version=${versionSourceAt} modeBranch=${modeBranchAt}`)
+}
 checkContains(panel, '参考图', '左栏有参考图区')
 checkContains(panel, '反推参数', '右栏有「反推参数」带（v2 要求的横排布局）')
 // 2026-11-07：反推前必须显示当前聊天模型（拿不到时禁用反推，不静默回落）
@@ -920,6 +946,21 @@ check(
   // M1：多触发源合并到一帧 + 不观察 document.body（观察它等于把测量结果喂回自己）。
   check('布局测量用 rAF 合并（不在回调里连锁重排）', /requestAnimationFrame/.test(panelSrc) && /schedule/.test(panelSrc))
   check('不观察 document.body（避免自反馈重排）', !/observe\(\s*document\.body\s*\)/.test(panelSrc))
+}
+
+// 2026-12-25 v0.6.2：顶栏版本胶囊的视觉与主题断言（老板拍板方案 A）。
+{
+  const studioCss = readFileSync(path.join(root, 'src', 'client', 'studio.module.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+  const versionAt = studioCss.indexOf('.version {')
+  const versionBlock = versionAt < 0 ? '' : studioCss.slice(versionAt, studioCss.indexOf('}', versionAt))
+  check('版本胶囊不换行、不被压缩', /flex:\s*none/.test(versionBlock) && /white-space:\s*nowrap/.test(versionBlock), versionBlock.slice(0, 120))
+  check('版本胶囊用宿主令牌适配主题', /background:\s*var\(--dsw-alias-bg-multi-select\)/.test(versionBlock) && /color:\s*var\(--dsw-alias-label-secondary\)/.test(versionBlock), versionBlock.slice(0, 160))
+  check('版本胶囊为小号只读标签（高 20 / 字号 11.5 / 圆角 6）', /height:\s*20px/.test(versionBlock) && /font-size:\s*11\.5px/.test(versionBlock) && /border-radius:\s*6px/.test(versionBlock), versionBlock.slice(0, 160))
+  check('版本胶囊无边框、无指针手势', !/border\s*:/.test(versionBlock) && !/cursor:\s*pointer/.test(versionBlock))
+  const subAt = studioCss.indexOf('.sub {')
+  const subBlock = subAt < 0 ? '' : studioCss.slice(subAt, studioCss.indexOf('}', subAt))
+  check('窄窗时说明文字先让位（.sub 仍可收缩并省略）', /min-width:\s*0/.test(subBlock) && /overflow:\s*hidden/.test(subBlock) && /text-overflow:\s*ellipsis/.test(subBlock), subBlock.slice(0, 200))
+  check('客户端 CSS 注入可热更新（已有同名 style 时回写 textContent）', /style\.textContent\s*!==\s*css/.test(bundleSource))
 }
 
 // ------------------------------------------------------------------ 反推面板（图→词）布局回归
