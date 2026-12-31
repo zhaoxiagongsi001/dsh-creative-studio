@@ -1853,7 +1853,7 @@ export function ImageGenPanel(): React.JSX.Element {
             UI 复审专门点过「警告不可点击、只能自己去找配置在哪」。
           */}
           {overriddenFields.length > 0 && (
-            <div className={css.paramsNoteWarn} style={{ padding: '0 20px 10px', marginTop: 0 }}>
+            <div className={css.paramsNoteWarn} style={{ padding: '0 16px 10px', marginTop: 0 }}>
               <WarnIcon size={12} />
               <span style={{ minWidth: 0 }}>
                 配置里的{overriddenFields.map((label) => `「${label}」`).join('、')}

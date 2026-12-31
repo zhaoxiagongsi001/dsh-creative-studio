@@ -322,9 +322,13 @@ export function ResultStage(props: ResultStageProps): React.JSX.Element {
     }
   }
 
+  /** 舞台是否正在展示一张图（B 方案：出图态画布透明、其余状态铺点阵底）。 */
+  const hasImage = (run.kind === 'idle' || run.kind === 'done') && preview !== undefined
+
   return (
     <section className={css.result}>
-      <div className={css.stage}>
+      <div className={css.stageArea}>
+      <div className={hasImage ? css.stage : `${css.stage} ${css.stageBlank}`}>
         {run.kind === 'running' && (
           <div className={css.stageInner}>
             <div className={css.spinner} />
@@ -382,6 +386,7 @@ export function ResultStage(props: ResultStageProps): React.JSX.Element {
             )
             : <div className={css.stageInner}><ArtStage image={preview} onOpen={props.onOpen} /></div>
         )}
+      </div>
       </div>
 
       {/* 结果操作条：2026-11-16 起收成两行（老板截图 ②：节约纵向空间）。
@@ -899,10 +904,10 @@ export function HistoryStrip(props: HistoryStripProps): React.JSX.Element {
     <div className={css.history}>
       <div className={css.historyHead}>
         <ClockIcon />
-        历史记录
+        <span className={css.historyTitle}>历史记录</span>
         {/* 2026-12-01 P1-6：数字必须说清「显示了几张」，否则「最近 138 张」配 80 个缩略图
             看起来就像数据丢了。 */}
-        <span>
+        <span className={css.historyCount}>
           最近 {props.items.length} 张
           {hidden > 0 ? ` · 已显示 ${shown.length}` : ''}
         </span>
@@ -937,7 +942,7 @@ export function HistoryStrip(props: HistoryStripProps): React.JSX.Element {
         <button className={css.clear} type="button" onClick={props.onClear}>清空</button>
       </div>
       <HistoryScroller itemCount={shown.length}>
-        <div className={css.historyStrip}>
+        <div className={css.historyStrip} data-empty={props.items.length === 0 ? '' : undefined}>
           {props.items.length === 0 && (
             <span className={css.stageDesc}>还没有历史记录。</span>
           )}

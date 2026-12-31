@@ -250,10 +250,11 @@ export function StudioPanel(): React.JSX.Element {
         <span className={styles.sub}>
           {mode === 'word' ? '参考图 → 六段提示词' : '提示词 → 成品图'}
         </span>
-        <div className={styles.modeSeg}>
+        <div className={styles.modeSeg} role="group" aria-label="工作模式">
           <button
             type="button"
             className={`${styles.modeBtn} ${mode === 'word' ? styles.modeOn : ''}`}
+            aria-pressed={mode === 'word'}
             onClick={() => setMode('word')}
           >
             图 → 词
@@ -261,6 +262,7 @@ export function StudioPanel(): React.JSX.Element {
           <button
             type="button"
             className={`${styles.modeBtn} ${mode === 'image' ? styles.modeOn : ''}`}
+            aria-pressed={mode === 'image'}
             onClick={() => setMode('image')}
           >
             词 → 图

@@ -12,6 +12,19 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import styles from './reverse.module.css'
+import {
+  ArrowRightIcon,
+  ClockIcon,
+  CopyIcon,
+  ErrorGlyphIcon,
+  ImageGenIcon,
+  ImageUpIcon,
+  InfoIcon,
+  RetryIcon,
+  SaveIcon,
+  SparkIcon,
+  XIcon,
+} from './icons.tsx'
 import { createHttpBackend } from './api.ts'
 import {
   cancelReverse,
@@ -66,6 +79,17 @@ interface ImageMeta {
   height: number
   aspect: string
 }
+
+/** 空态展示的六段结构（只做结构说明，不是示例提示词）。 */
+const PROMPT_STRUCTURE: ReadonlyArray<{ name: string; desc: string }> = [
+  { name: '任务目标', desc: '一句话说清这次要复刻还是改造' },
+  { name: '主体与神态', desc: '主体、表情、动作与呈现状态' },
+  { name: '风格', desc: '画风、材质、色彩与整体气质' },
+  { name: '镜头与构图', desc: '景别、视角、焦段与主体位置' },
+  { name: '场景元素与环境', desc: '背景、道具与空间关系' },
+  { name: '场景光照与影调', desc: '光位、色温、明暗与质感' },
+  { name: '约束条件', desc: '必须保留与禁止出现的内容' },
+]
 
 /** 从像素尺寸粗推画幅标签。 */
 function aspectOf(width: number, height: number): string {
@@ -574,6 +598,8 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
   const isPerson = options.subject === 'person'
   /** 「已改 N 项」：偏离默认的部位 + 非默认 NSFW（非人物是修改要求非空）。 */
   const selectedCount = changedCount(options)
+  /** 技能就绪（未加载完不算异常，不染红）。 */
+  const skillHealthy = skill !== undefined && skill.ok === true && skill.ready === true
   /** NSFW 当前档的说明：按钮悬停之外，选中那档在行尾也写清楚。 */
   const nsfwHint = NSFW_OPTIONS.find((item) => item.id === options.nsfw)?.hint ?? ''
   const subjectHint = SUBJECT_OPTIONS.find((item) => item.id === options.subject)?.hint ?? ''
@@ -600,54 +626,75 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
         {/* 2026-12-01 P2-R2：拖入处理提到整个区域上 —— 旧实现只挂在「空态那个按钮」上，
             已经有图时再拖一张，浏览器会把图片打开、面板直接切走。 */}
         <div
-          className={styles.imgZone}
+          className={`${styles.imgZone} ${image === '' ? styles.imgZoneEmpty : ''}`}
           onDragOver={(event) => { event.preventDefault() }}
           onDrop={onDrop}
         >
           {image === '' ? (
-            <button
-              type="button"
-              className={styles.imgDrop}
-              onClick={() => document.getElementById('studio-reverse-file')?.click()}
-              onDragOver={(event) => event.preventDefault()}
-              onDrop={onDrop}
-            >
-              <b>把图片拖到这里</b>
-              <span>或按 Ctrl+V 粘贴 · 或点击选择文件</span>
-            </button>
+            <>
+              <button
+                type="button"
+                className={styles.imgDrop}
+                onClick={() => document.getElementById('studio-reverse-file')?.click()}
+                onDragOver={(event) => event.preventDefault()}
+                onDrop={onDrop}
+              >
+                <span className={styles.dropIcon} aria-hidden="true"><ImageUpIcon size={22} /></span>
+                <b className={styles.dropTitle}>把图片拖到这里</b>
+                <span className={styles.dropSub}>或按 Ctrl+V 粘贴 · 或点击选择文件</span>
+              </button>
+              <div className={styles.tip}>
+                <InfoIcon size={13} />
+                <span>用清晰、光线自然的原图，反推会更准。</span>
+              </div>
+            </>
           ) : (
             <>
               <img className={styles.imgPreview} src={image} alt="反推源图" />
-              <button
-                type="button"
-                className={styles.imgClear}
-                title="移除这张图"
-                onClick={() => { setImage(''); setMeta({ width: 0, height: 0, aspect: '—' }); clearRun() }}
-              >
-                ✕
-              </button>
+              {/* 右上角悬浮工具：更换 / 移除（SVG 图标，不再用 ✕ 字符） */}
+              <div className={styles.imgTools}>
+                <button
+                  type="button"
+                  className={styles.imgTool}
+                  title="更换这张图"
+                  onClick={() => document.getElementById('studio-reverse-file')?.click()}
+                >
+                  <ImageUpIcon size={13} />
+                  更换
+                </button>
+                <button
+                  type="button"
+                  className={styles.imgTool}
+                  title="移除这张图"
+                  aria-label="移除这张图"
+                  onClick={() => { setImage(''); setMeta({ width: 0, height: 0, aspect: '—' }); clearRun() }}
+                >
+                  <XIcon size={13} />
+                  移除
+                </button>
+              </div>
+              <div className={styles.metaBar}>
+                <span className={styles.k}>{meta.width > 0 ? `${meta.width} × ${meta.height}` : '未选图'}</span>
+                <span className={styles.k}>{meta.aspect}</span>
+                {/* 反推成功后显示图片类型；来源只放进 title（悬停可见），默认行内保持干净 */}
+                <span
+                  className={styles.k}
+                  title={
+                    run.kind === 'done' && run.type !== ''
+                      ? run.typeSource === 'inferred'
+                        ? '模型没给类型，这是按正文关键词本地推断的'
+                        : '由反推模型判定'
+                      : undefined
+                  }
+                >
+                  {run.kind === 'done' && run.type !== ''
+                    ? run.type
+                    : isPerson ? '人物' : '非人物'}
+                </span>
+                <span className={styles.metaState}>就绪</span>
+              </div>
             </>
           )}
-          <div className={styles.metaBar}>
-            <span className={styles.k}>{meta.width > 0 ? `${meta.width} × ${meta.height}` : '未选图'}</span>
-              <span className={styles.k}>{meta.aspect}</span>
-              {/* 反推成功后显示图片类型；来源只放进 title（悬停可见），默认行内保持干净 */}
-            <span
-              className={styles.k}
-              title={
-                run.kind === 'done' && run.type !== ''
-                  ? run.typeSource === 'inferred'
-                    ? '模型没给类型，这是按正文关键词本地推断的'
-                    : '由反推模型判定'
-                  : undefined
-              }
-            >
-              {run.kind === 'done' && run.type !== ''
-                ? run.type
-                : isPerson ? '人物' : '非人物'}
-            </span>
-            <span style={{ marginLeft: 'auto' }}>{image === '' ? '等待图片' : '就绪'}</span>
-          </div>
         </div>
 
         <input
@@ -667,16 +714,18 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
             「反推 + 用这段去生图」并排（老板 2026-11-16 截图 ①）。
             原来「用这段去生图」钉在右栏最底部的动作条上，提示词一长就得滚到底才点得到；
             现在紧跟反推按钮 —— 与生图面板「生成 + 清空」同一套排法：主按钮 flex:1 占剩余，
-            次级按钮自动宽、两者等高 38px。
+            次级按钮自动宽、两者等高 40px。
           */}
           <div className={styles.actRow} data-act="reverse-row">
             {run.kind === 'running' ? (
               <button type="button" className={styles.reverseBtn} onClick={cancel}>
-                ◐ 反推中 {elapsed}s · 点此取消
+                <span className={styles.spin} aria-hidden="true" />
+                反推中 {elapsed}s · 点此取消
               </button>
             ) : (
               <button type="button" className={styles.reverseBtn} disabled={!canReverse} onClick={() => void reverse()}>
-                ✦ {run.kind === 'done' ? '重新反推' : '反推'}
+                <SparkIcon size={15} />
+                {run.kind === 'done' ? '重新反推' : '反推'}
               </button>
             )}
             <button
@@ -686,7 +735,8 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
               title={currentText === '' ? '先反推出一段提示词，再送去生图' : '把这段提示词带进「词 → 图」'}
               onClick={() => { if (currentText !== '') onUsePrompt(currentText, run.kind === 'done' ? run.referenceSlots : []) }}
             >
-              用这段去生图 →
+              用这段去生图
+              <ArrowRightIcon size={15} />
             </button>
           </div>
           <div className={styles.footNote}>
@@ -702,58 +752,59 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
 
       {/* ------------------------------ 右：产物 ------------------------------ */}
       <div className={styles.right}>
-        {/* 参数带（2026-12-19 重构）：主体 → 四部位来源 / 非人物修改要求 → NSFW → 参考图提示 */}
+        {/* 参数带（2026-12-31 B 方案）：白卡；标题 + 右侧纯文本状态（模型 / 技能 / 已改计数）；
+            人物：主体 → 组头 → 四部位 → NSFW → 参考图提示；非人物：主体 → 修改要求 */}
         <div className={styles.band} data-act="reverse-params">
           <div className={styles.bandTop}>
-            反推参数
-            <span className={styles.cnt}>已改 {selectedCount} 项</span>
-            {/* 当前聊天模型：反推前就显示，让老板确认「现在用哪个模型反推」 */}
-            <span
-              className={styles.modelChip}
-              title={
-                activeModel === undefined
-                  ? '正在读取 DSH 当前配置的聊天模型'
+            <span className={styles.bandTitle}>反推参数</span>
+            {/* 状态区纯文本：模型 / 技能都可点一下重新检测，已改计数只在 N>0 时出现 */}
+            <div className={styles.bandStatus}>
+              <button
+                type="button"
+                className={styles.statusBtn}
+                title={
+                  activeModel === undefined
+                    ? '正在读取 DSH 当前配置的聊天模型'
+                    : activeModel.ok
+                      ? `反推用的聊天模型：${activeModel.provider ?? '?'} / ${activeModel.model ?? '?'}（来自 DSH 当前配置，不是生图模型）。点一下可重新检测。`
+                      : (activeModel.message ?? '读不到当前聊天模型')
+                }
+                onClick={refreshActiveModel}
+              >
+                {activeModel === undefined
+                  ? '模型检测中…'
                   : activeModel.ok
-                    ? `反推用的聊天模型：${activeModel.provider ?? '?'} / ${activeModel.model ?? '?'}（来自 DSH 当前配置，不是生图模型）。点一下可重新检测。`
-                    : (activeModel.message ?? '读不到当前聊天模型')
-              }
-              onClick={refreshActiveModel}
-            >
-              {activeModel === undefined
-                ? '模型检测中…'
-                : activeModel.ok
-                  ? `模型 ${activeModel.provider ?? '?'} / ${activeModel.model ?? '?'}`
-                  : '⚠ 未检测到聊天模型'}
-            </span>
+                    ? `模型 ${activeModel.provider ?? '?'} / ${activeModel.model ?? '?'}`
+                    : '⚠ 未检测到聊天模型'}
+              </button>
+              <button
+                type="button"
+                className={`${styles.statusBtn} ${skill === undefined || skillHealthy ? '' : styles.statusWarn}`}
+                title={skill === undefined
+                  ? '正在读取反推技能状态'
+                  : skill.ok === true
+                    ? `技能目录：${skill.dir ?? '?'}\n来源：${skill.source === 'config' ? '配置项' : '默认目录'}\n已加载：${(skill.files ?? []).map((file) => `${file.name}（${Math.round(file.bytes / 102.4) / 10} KB）`).join('、') || '无'}\n共 ${Math.round((skill.totalBytes ?? 0) / 102.4) / 10} KB，更新时间 ${skill.updatedAt === undefined || skill.updatedAt === 0 ? '未知' : new Date(skill.updatedAt).toLocaleString()}。点一下可重新检测。`
+                    : (skill.message ?? '技能状态读取失败')}
+                onClick={refreshSkill}
+              >
+                {skill === undefined
+                  ? '技能检测中…'
+                  : skill.ok !== true
+                    ? '⚠ 技能状态读不到'
+                    : skill.ready !== true
+                      ? '⚠ 反推技能未找到（质量会退化）'
+                      : `技能 ${(skill.files ?? []).length} 文件 · ${skill.updatedAt === undefined || skill.updatedAt === 0 ? '—' : new Date(skill.updatedAt).toLocaleDateString('zh-CN', { month: '2-digit', day: '2-digit' })}`}
+              </button>
+              {selectedCount > 0 && (
+                <span className={styles.cnt} title="与默认参数相比的改动项数">已改 {selectedCount} 项</span>
+              )}
+            </div>
           </div>
           {activeModel !== undefined && !activeModel.ok && (
             <div className={styles.modelError} title={activeModel.message ?? ''}>
               拿不到 DSH 当前配置的聊天模型，反推已禁用（不会偷偷换用其它模型）。{activeModel.message ?? ''}
             </div>
           )}
-          {/*
-            反推技能角标（老板 2026-11-16：技能可配置、且要看得见）。
-            技能升级 / 换目录后，这里能确认「这次反推到底读了几份文件、什么时候的」。
-          */}
-          <div className={styles.skillRow}>
-            <span
-              className={`${styles.skillChip} ${skill !== undefined && skill.ok && skill.ready === true ? '' : styles.skillWarn}`}
-              title={skill === undefined
-                ? '正在读取反推技能状态'
-                : skill.ok === true
-                  ? `技能目录：${skill.dir ?? '?'}\n来源：${skill.source === 'config' ? '配置项' : '默认目录'}\n已加载：${(skill.files ?? []).map((file) => `${file.name}（${Math.round(file.bytes / 102.4) / 10} KB）`).join('、') || '无'}\n共 ${Math.round((skill.totalBytes ?? 0) / 102.4) / 10} KB，更新时间 ${skill.updatedAt === undefined || skill.updatedAt === 0 ? '未知' : new Date(skill.updatedAt).toLocaleString()}。点一下可重新检测。`
-                  : (skill.message ?? '技能状态读取失败')}
-              onClick={refreshSkill}
-            >
-              {skill === undefined
-                ? '技能检测中…'
-                : skill.ok !== true
-                  ? '⚠ 技能状态读不到'
-                  : skill.ready !== true
-                    ? '⚠ 反推技能未找到（质量会退化）'
-                    : `技能 ${(skill.files ?? []).length} 文件 · ${skill.updatedAt === undefined || skill.updatedAt === 0 ? '—' : new Date(skill.updatedAt).toLocaleDateString('zh-CN', { month: '2-digit', day: '2-digit' })}`}
-            </span>
-          </div>
           {skill !== undefined && skill.ok === true && skill.ready !== true && (
             <div className={styles.modelError}>
               没读到反推技能（{skill.dir ?? '默认目录'}）。反推仍能跑，但少了技能里的分类学/模板，质量会明显下降：
@@ -761,7 +812,7 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
             </div>
           )}
           {/* 主体：手动二选一（默认人物）。不预判、不猜图。 */}
-          <div className={`${styles.optRow} ${styles.rowDivider}`} data-act="subject-row">
+          <div className={styles.optRow} data-act="subject-row">
             <span className={styles.cl}>主体</span>
             <div className={styles.seg} role="group" aria-label="主体">
               {SUBJECT_OPTIONS.map((item) => (
@@ -777,17 +828,21 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
                 </button>
               ))}
             </div>
-            <span className={styles.hintText}>{subjectHint}</span>
+            <span className={styles.rowHint} title={subjectHint}>{subjectHint}</span>
           </div>
 
           {isPerson ? (
             <>
+              <div className={`${styles.groupHead} ${styles.rowDivider}`}>
+                <span className={styles.groupName}>要改的部位</span>
+                <span className={styles.groupHint}>没点到的部位原样保留</span>
+              </div>
               {PART_IDS.map((id) => {
                 const spec = PART_SPECS[id]
                 const part = partOf(options, id)
                 const refIndex = part.source === 'reference' ? referenceIndexOf(plan, id) : undefined
                 return (
-                  <div key={id} className={`${styles.partBlock} ${styles.rowDivider}`} data-part={id}>
+                  <div key={id} className={styles.partBlock} data-part={id}>
                     <div className={styles.optRow}>
                       <span className={styles.cl}>{spec.label}</span>
                       <div className={styles.seg} role="group" aria-label={spec.label}>
@@ -850,7 +905,7 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
                 )
               })}
 
-              {/* NSFW 三档：不处理（默认）/ 轻度 / 中度 */}
+              {/* NSFW 三档（次要设置，放末尾）：不处理（默认）/ 轻度 / 中度 */}
               <div className={`${styles.optRow} ${styles.rowDivider}`} data-act="nsfw-row">
                 <span className={styles.cl}>NSFW</span>
                 <div className={styles.seg} role="group" aria-label="NSFW 优化">
@@ -867,7 +922,7 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
                     </button>
                   ))}
                 </div>
-                <span className={styles.hintText}>{nsfwHint}</span>
+                <span className={styles.rowHint} title={nsfwHint}>{nsfwHint}</span>
               </div>
 
               {/*
@@ -875,13 +930,16 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
                 与最终提示词开头的分工表、生图面板槽位标签同源。计划为空时也会明确写
                 「不需要贴参考图」——让「现在不贴图」成为一个看得见的状态。
               */}
-              <div className={styles.refHint} data-act="reference-hint">{referenceHint}</div>
+              <div className={styles.refHint} data-act="reference-hint" title={referenceHint}>
+                <ImageGenIcon size={14} />
+                <span>{referenceHint}</span>
+              </div>
             </>
           ) : (
             <>
               <div className={`${styles.modifyHead} ${styles.rowDivider}`}>
                 <span className={styles.cl}>修改要求</span>
-                <span className={styles.hintText}>留空 = 原样复刻；只改你写到的部分，没提到的照原图</span>
+                <span className={styles.hintText} title="留空 = 原样复刻；只改你写到的部分，没提到的照原图">留空 = 原样复刻；只改你写到的部分，没提到的照原图</span>
               </div>
               <textarea
                 className={styles.textArea}
@@ -895,141 +953,157 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
           )}
         </div>
 
-        {/* 提示词标题行（单版：老板 2026-11-07 决定不再出三版） */}
-        <div className={styles.promptHead}>
-          <span className={styles.label}>提示词</span>
-          {run.kind === 'done' && (
-            <span className={styles.hintText}>GPT Image 写法</span>
+        {/* 提示词白卡：头部（标题 + 写法 + 参数已改提醒 + 重反推）→ 六段导航 → 正文/空态 → 卡脚动作条 */}
+        <div className={styles.promptPanel}>
+          <div className={styles.promptHead}>
+            <span className={styles.label}>提示词</span>
+            {run.kind === 'done' && (
+              <span className={styles.hintText}>GPT Image 写法</span>
+            )}
+            {run.kind === 'done' && !optionsEquivalent(run.options, options) && (
+              <span className={styles.staleTag} title="改完参数要点「重反推」，正文才会按新参数重写">
+                参数已改，正文是上一次的
+              </span>
+            )}
+            <span className={styles.headSpacer} />
+            {run.kind === 'done' && (
+              <button
+                type="button"
+                className={styles.mini}
+                /* 2026-12-01 P2-R5：与主按钮同一条判据 —— 模型不可用/B3C3 未填时别让它可点
+                   （一点就会清掉上次结果再失败一次）。 */
+                disabled={!canReverse}
+                title={canReverse ? '按当前参数重新反推' : '当前条件不满足，无法重反推'}
+                onClick={() => void reverse()}
+              >
+                <RetryIcon size={13} />
+                重反推
+              </button>
+            )}
+          </div>
+
+          {/* 六段导航：只在正文真的解析出结构时出现，解析失败不占位 */}
+          {run.kind === 'done' && sections.length > 0 && (
+            <div className={styles.nav}>
+              {sections.map((section, index) => {
+                const label = section.title.replace(/^#\s*\d+\s*-\s*/, '')
+                return (
+                  <button
+                    key={index}
+                    type="button"
+                    className={`${styles.navPill} ${activeSection === index ? styles.navPillOn : ''}`}
+                    title={`跳到第 ${index} 段：${label}`}
+                    onClick={() => jumpToSection(index)}
+                  >
+                    {index} {label}
+                  </button>
+                )
+              })}
+            </div>
           )}
-          {run.kind === 'done' && !optionsEquivalent(run.options, options) && (
-            <span className={styles.staleTag} title="改完参数要点「重反推」，正文才会按新参数重写">
-              参数已改，正文是上一次的
-            </span>
-          )}
-          <span style={{ marginLeft: 'auto' }} />
-          {run.kind === 'done' && (
+
+          {/* 提示词正文：四种态都在卡内；空态是六段结构模板（不放示例提示词 / 最近作品） */}
+          <div className={styles.promptCard} ref={cardRef} onScroll={syncActiveSection}>
+            {run.kind === 'running' ? (
+              <div className={styles.stateBox}>
+                <div className={styles.skelWrap}>
+                  <div className={styles.skelLine} style={{ height: 13 }} />
+                  <div className={styles.skelLine} />
+                  <div className={styles.skelLine} />
+                  <div className={styles.skelLine} />
+                  <div className={styles.skelLine} style={{ height: 13, marginTop: 6 }} />
+                  <div className={styles.skelLine} />
+                  <div className={styles.skelLine} />
+                </div>
+                <div className={styles.stateStatus}>
+                  <span className={styles.spinDark} aria-hidden="true" />
+                  正在读图并生成提示词… {elapsed}s
+                </div>
+              </div>
+            ) : run.kind === 'error' ? (
+              <div className={`${styles.stateBox} ${styles.stateBoxErr}`}>
+                <div className={styles.errTitle}><ErrorGlyphIcon size={18} /> {run.title}</div>
+                {run.detail !== undefined && <div className={styles.errRaw}>{run.detail}</div>}
+                {run.hint !== undefined && <div className={styles.errHint}>{run.hint}</div>}
+              </div>
+            ) : run.kind === 'interrupted' ? (
+              // 刷新 / 关窗会把浏览器那边一起打死（改不了），但必须如实说，不装成没跑过。
+              <div className={styles.stateBox}>
+                <ClockIcon size={22} />
+                <div className={styles.stateTitle}>上次反推被中断（刷新或关窗时打断）</div>
+                <div className={styles.errHint}>
+                  已跑 {elapsed} 秒，结果没拿到；图和参数都还在，点「反推」重跑一次即可。
+                </div>
+              </div>
+            ) : run.kind === 'done' ? (
+              sections.length === 0 ? (
+                // 模型没按六段输出：原样显示，不假装结构化
+                <pre className={styles.promptPlain}>{currentText}</pre>
+              ) : sections.map((section, index) => (
+                <div key={index}>
+                  <h4>
+                    <span className={styles.secNo}>{index}</span>
+                    {section.title.replace(/^#\s*\d+\s*-\s*/, '')}
+                    {section.en !== undefined && <span className={styles.en}>{section.en}</span>}
+                  </h4>
+                  {section.lines.map((line, lineIndex) => (
+                    <p key={lineIndex}>{renderInline(line)}</p>
+                  ))}
+                </div>
+              ))
+            ) : (
+              <div className={`${styles.stateBox} ${styles.emptyBox}`}>
+                <div className={styles.emptyTitle}>还没有提示词</div>
+                <div className={styles.emptySub}>左边放一张图，点「反推」；参数在右上方，改完直接生效</div>
+                <ol className={styles.tplList} aria-label="六段结构模板">
+                  {PROMPT_STRUCTURE.map((item, index) => (
+                    <li key={item.name} className={styles.tplItem}>
+                      <span className={styles.tplNo}>{index}</span>
+                      <span className={styles.tplName}>{item.name}</span>
+                      <span className={styles.tplDesc}>{item.desc}</span>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            )}
+          </div>
+
+          {/* 卡脚动作条：复制 / 另存 / 统计。「用这段去生图」只在左栏反推按钮旁，
+              这里不再放第二个入口（同一动作两个按钮只会让人犹豫点哪个）。 */}
+          <div className={styles.actBar} data-act="prompt-actions">
+            <button type="button" className={styles.mini} disabled={run.kind !== 'done'} onClick={() => void copyPrompt()}>
+              <CopyIcon size={13} />
+              复制
+            </button>
             <button
               type="button"
               className={styles.mini}
-              /* 2026-12-01 P2-R5：与主按钮同一条判据 —— 模型不可用/B3C3 未填时别让它可点
-                 （一点就会清掉上次结果再失败一次）。 */
-              disabled={!canReverse}
-              title={canReverse ? '按当前参数重新反推' : '当前条件不满足，无法重反推'}
-              onClick={() => void reverse()}
+              disabled={currentText === ''}
+              onClick={() => {
+                if (currentText === '') return
+                const blob = new Blob([currentText], { type: 'text/plain;charset=utf-8' })
+                const url = URL.createObjectURL(blob)
+                const anchor = document.createElement('a')
+                anchor.href = url
+                anchor.download = `prompt-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '')}.txt`
+                anchor.click()
+                URL.revokeObjectURL(url)
+              }}
             >
-              ⟳ 重反推
+              <SaveIcon size={13} />
+              另存 txt
             </button>
-          )}
-        </div>
-
-        {/* 六段导航：只在正文真的解析出结构时出现，解析失败不占位 */}
-        {run.kind === 'done' && sections.length > 0 && (
-          <div className={styles.nav}>
-            {sections.map((section, index) => {
-              const label = section.title.replace(/^#\s*\d+\s*-\s*/, '')
-              return (
-                <button
-                  key={index}
-                  type="button"
-                  className={`${styles.navPill} ${activeSection === index ? styles.navPillOn : ''}`}
-                  title={`跳到第 ${index} 段：${label}`}
-                  onClick={() => jumpToSection(index)}
-                >
-                  {index} {label}
-                </button>
-              )
-            })}
+            {run.kind === 'done' && (
+              <span className={styles.actMeta}>
+                <span className={styles.actNum}>{currentText.length} 字</span>
+                {run.type !== '' && <span className={styles.actTag}>{run.type}</span>}
+                {run.model !== '' && (
+                  <span className={styles.actNum}>{run.provider === '' ? run.model : `${run.provider}/${run.model}`}</span>
+                )}
+                <span className={styles.actNum}>{(run.elapsedMs / 1000).toFixed(1)}s</span>
+              </span>
+            )}
           </div>
-        )}
-
-        {/* 提示词正文：四种态 */}
-        {run.kind === 'running' ? (
-          <div className={styles.stateBox}>
-            <div className={styles.skelWrap}>
-              <div className={styles.skelLine} style={{ height: 13 }} />
-              <div className={styles.skelLine} />
-              <div className={styles.skelLine} />
-              <div className={styles.skelLine} />
-              <div className={styles.skelLine} style={{ height: 13, marginTop: 6 }} />
-              <div className={styles.skelLine} />
-              <div className={styles.skelLine} />
-            </div>
-            <div style={{ marginTop: 10 }}>◐ 正在读图并生成提示词… {elapsed}s</div>
-          </div>
-        ) : run.kind === 'error' ? (
-          <div className={`${styles.stateBox} ${styles.stateBoxErr}`}>
-            <div className={styles.errTitle}>✕ {run.title}</div>
-            {run.detail !== undefined && <div className={styles.errRaw}>{run.detail}</div>}
-            {run.hint !== undefined && <div className={styles.errHint}>{run.hint}</div>}
-          </div>
-        ) : run.kind === 'interrupted' ? (
-          // 刷新 / 关窗会把浏览器那边一起打死（改不了），但必须如实说，不装成没跑过。
-          <div className={styles.stateBox}>
-            <div style={{ fontSize: 20, opacity: 0.6 }}>◷</div>
-            <div>上次反推被中断（刷新或关窗时打断）</div>
-            <div className={styles.errHint}>
-              已跑 {elapsed} 秒，结果没拿到；图和参数都还在，点「反推」重跑一次即可。
-            </div>
-          </div>
-        ) : run.kind === 'done' ? (
-          <div className={styles.promptCard} ref={cardRef} onScroll={syncActiveSection}>
-            {sections.length === 0 ? (
-              // 模型没按六段输出：原样显示，不假装结构化
-              <pre className={styles.promptPlain}>{currentText}</pre>
-            ) : sections.map((section, index) => (
-              <div key={index}>
-                <h4>
-                  <span className={styles.secNo}>{index}</span>
-                  {section.title.replace(/^#\s*\d+\s*-\s*/, '')}
-                  {section.en !== undefined && <span className={styles.en}>{section.en}</span>}
-                </h4>
-                {section.lines.map((line, lineIndex) => (
-                  <p key={lineIndex}>{renderInline(line)}</p>
-                ))}
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className={styles.stateBox}>
-            <div style={{ fontSize: 22, opacity: 0.5 }}>✦</div>
-            <div>还没有提示词</div>
-            <div style={{ fontSize: 11.5 }}>左边放一张图，点「反推」；参数在右上方，改完直接生效</div>
-          </div>
-        )}
-
-        {/* 动作条：只剩复制 / 另存 / 统计。「用这段去生图」已挪到左栏反推按钮旁，
-            这里不再放第二个入口（同一动作两个按钮只会让人犹豫点哪个）。 */}
-        <div className={styles.actBar} data-act="prompt-actions">
-          <button type="button" className={styles.mini} disabled={run.kind !== 'done'} onClick={() => void copyPrompt()}>
-            复制
-          </button>
-          <button
-            type="button"
-            className={styles.mini}
-            disabled={currentText === ''}
-            onClick={() => {
-              if (currentText === '') return
-              const blob = new Blob([currentText], { type: 'text/plain;charset=utf-8' })
-              const url = URL.createObjectURL(blob)
-              const anchor = document.createElement('a')
-              anchor.href = url
-              anchor.download = `prompt-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '')}.txt`
-              anchor.click()
-              URL.revokeObjectURL(url)
-            }}
-          >
-            另存 txt
-          </button>
-          {run.kind === 'done' && (
-            <span className={styles.actMeta}>
-              <span className={styles.actNum}>{currentText.length} 字</span>
-              {run.type !== '' && <span className={styles.actTag}>{run.type}</span>}
-              {run.model !== '' && (
-                <span className={styles.actNum}>{run.provider === '' ? run.model : `${run.provider}/${run.model}`}</span>
-              )}
-              <span className={styles.actNum}>{(run.elapsedMs / 1000).toFixed(1)}s</span>
-            </span>
-          )}
         </div>
 
       </div>

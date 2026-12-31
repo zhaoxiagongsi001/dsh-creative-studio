@@ -36,11 +36,13 @@
   min-height: 0;
   min-width: 0;
   overflow: hidden;
-  background: var(--dsw-alias-bg-base);
+  /* B 方案（2026-12-31）：面板背景透明，外层画布（studio.module.css .root）已是浅灰，
+     白卡直接落在画布上；深色主题由 token 自动跟随。 */
+  background: transparent;
   color: var(--dsw-alias-label-primary);
   font-family: var(--dsw-font-family);
-  font-size: 14px;
-  line-height: 22px;
+  font-size: 13.5px;
+  line-height: 1.5;
 }
 
 /* ---------------------------------------------------------------- 页头 */
@@ -64,7 +66,7 @@
 .headText { min-width: 0; }
 
 .title {
-  font-size: 17px;
+  font-size: 16.5px;
   font-weight: 600;
   line-height: 24px;
 }
@@ -88,15 +90,20 @@
   padding: 0 12px;
   border-radius: var(--dsw-radius-sm);
   border: 1px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-button-elevated-fill);
+  background: var(--dsw-alias-bg-layer-1);
   color: var(--dsw-alias-label-primary);
   font: inherit;
   font-size: 13.5px;
   cursor: pointer;
   white-space: nowrap;
+  transition: background .15s ease, border-color .15s ease, color .15s ease, filter .15s ease;
 }
 
-.btn:hover:not(:disabled) { background: var(--dsw-alias-button-floating-hover); }
+/* 次按钮：白底 + 1px 描边 + 主文字（B 方案统一视觉）。 */
+.btn:hover:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover-solid);
+  border-color: var(--dsw-alias-border-l3);
+}
 
 .btn:disabled {
   color: var(--dsw-alias-label-tertiary);
@@ -127,27 +134,32 @@
   color: var(--dsw-alias-label-secondary);
 }
 
-.btnGhost:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
+/* 幽灵按钮悬停时不要再带描边（.btn:hover 的 border-color 在这里收回）。 */
+button.btnGhost:hover:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover);
+  border-color: transparent;
+}
 
-/* 尺寸档（2026-11-08 收敛到 3 档：24 / 30 / 38）。 */
-.btnLg { height: 38px; padding: 0 18px; font-size: 13.5px; border-radius: var(--dsw-radius-sm); }
+/* 尺寸档：24（小）/ 30（默认）/ 40（主次大按钮）。 */
+.btnLg { height: 40px; padding: 0 18px; font-size: 13.5px; font-weight: 500; border-radius: var(--dsw-radius-md); }
 .btnSm { height: 24px; padding: 0 10px; font-size: 12.5px; }
 
 .chip {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 24px;
-  padding: 0 8px;
+  height: 30px;
+  padding: 0 10px;
   border-radius: var(--dsw-radius-sm);
   border: 1px solid var(--dsw-alias-border-l1);
-  background: var(--dsw-alias-bg-multi-select);
+  background: var(--dsw-alias-bg-layer-1);
   font-size: 12.5px;
   color: var(--dsw-alias-label-secondary);
   cursor: pointer;
+  transition: background .15s ease, border-color .15s ease;
 }
 
-.chip:hover { background: var(--dsw-alias-interactive-bg-hover-solid); }
+.chip:hover { background: var(--dsw-alias-interactive-bg-hover-solid); border-color: var(--dsw-alias-border-l2); }
 .chip b { color: var(--dsw-alias-label-primary); font-weight: 500; }
 /* chip 里的固定文字（「模型」）不许被压成竖排，省略只发生在后面的 id 上。 */
 .chipLead { flex: none; }
@@ -231,7 +243,7 @@
   flex-direction: column;
   min-height: 0;
   min-width: 0;
-  border-right: 1px solid var(--dsw-alias-border-l1);
+  /* B 方案：去掉通栏竖线，改为留白分栏（卡片之间靠画布留白区隔）。 */
   /* 2026-11-21 批三 §2.2：弹性栏宽。1281 宽下 32.5% ≈ 416，被 max-width 压回 372 ——
      老板已认可的版面像素不变；窄到 300 与右栏挤不下时换行。 */
   flex: 1 1 32.5%;
@@ -239,8 +251,8 @@
   max-width: 372px;
   /* 只在换行态生效（两栏态被 flex 拉伸到内容区全高覆盖掉） */
   min-height: 520px;
-  /* 2026-11-08：面板自带的「生图」页头已删（与外壳顶栏重复），这里补回顶部留白 */
-  padding-top: 14px;
+  /* B 方案：顶部留白交给卡片自身（.composerBody 的 12px 上内边距），与右栏卡片顶边对齐。 */
+  padding-top: 0;
 }
 
 /* ------------------------------------------------------------ 左：输入区 */
@@ -266,7 +278,7 @@
   gap: 12px;
   min-height: 0;
   min-width: 0;
-  padding: 12px 16px 8px 20px;
+  padding: 12px 16px 8px 16px;
   overflow-y: auto;
   /* 覆盖式滚动条在 Windows 上平时看不见，给个细常显条，让人知道这里能滚。 */
   scrollbar-width: thin;
@@ -277,10 +289,36 @@
   flex: none;
   flex-direction: column;
   gap: 8px;
-  padding: 6px 16px 12px 20px;
+  padding: 6px 16px 12px 16px;
 }
 
 .field { display: flex; flex-direction: column; gap: 6px; }
+
+/*
+ * B 方案（2026-12-31）：左栏 = 一张「写作卡」+ 一张「参数卡」。
+ *
+ * .compose  提示词 + 参考图 + 生成条（一张白卡，flex 撑满剩余高度，提示词块跟着长）；
+ * .paramcard 参数（单独白卡）。
+ * 卡片规格与外壳 .root 的 --studio-shadow-card 同口径：白底 + 1px 发丝线 + 极轻阴影，
+ * 颜色全部走 DSH 语义 token，深色主题自动跟随。
+ */
+.compose,
+.paramcard {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px 16px 14px;
+  border-radius: var(--dsw-radius-lg);
+  border: 1px solid var(--dsw-alias-border-l1);
+  background: var(--dsw-alias-bg-layer-1);
+  box-shadow: 0 1px 2px var(--dsw-alias-border-l1), 0 12px 28px -22px var(--dsw-alias-bg-mask-2);
+}
+
+/* 只长不减：矮窗里内容不压缩，交给 .composerBody 滚动。 */
+.compose { flex: 1 0 auto; gap: 14px; }
+
+.paramcard { flex: none; padding: 14px 16px; }
 
 /* 提示词块：吃掉左栏的剩余高度（2026-11-16 老板截图 ②）。
  * 左栏是固定高度 + 弹性列的 flex 容器，`flex: 1` 让这一块把「参数区与模型行之间
@@ -305,7 +343,7 @@
   gap: 6px;
   font-size: 12.5px;
   font-weight: 500;
-  color: var(--dsw-alias-label-secondary);
+  color: var(--dsw-alias-label-primary);
   /* 2026-11-21 批一 UI-04：label 是匿名 flex 项、按内容可收缩，1281 宽下被长 hint
    * 按比例挤压，「参考图」折成「参考/图」、「粘贴」折成「粘/贴」。整行禁止折行后，
    * label 的最小宽度 = 整词宽（不再让位），缺口全由 hint 承担（见下一条）。 */
@@ -314,6 +352,8 @@
 
 .fieldLabel .hint {
   font-weight: 400;
+  font-size: 11.5px;
+  line-height: 16px;
   color: var(--dsw-alias-label-secondary);
   margin-left: auto;
   /* 2026-11-21 批一 UI-04：让位方是 hint —— 可以压到 0 宽并出省略号，
@@ -331,12 +371,18 @@
   flex-direction: column;
   min-height: 0;
   border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: var(--dsw-radius-sm);
-  background: var(--dsw-specific-input-major);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-multi-select);
   overflow: hidden;
+  transition: border-color .15s ease, box-shadow .15s ease, background .15s ease;
 }
 
-.promptWrap:focus-within { border-color: var(--dsw-alias-state-business-primary); }
+/* 焦点：蓝描边 + 3px 轻外圈（颜色由主题蓝混合透明得到，深浅主题通用）。 */
+.promptWrap:focus-within {
+  border-color: var(--dsw-alias-state-business-primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-state-business-primary) 14%, transparent);
+  background: var(--dsw-alias-bg-layer-1);
+}
 
 /*
  * 拖拽落点高亮（2026-11-29 P2-7）。
@@ -362,10 +408,11 @@
   resize: none;
   border: 0;
   outline: 0;
-  padding: 10px 12px;
+  padding: 12px 12px 8px;
   background: transparent;
   color: var(--dsw-alias-label-primary);
   font: inherit;
+  font-size: 13.5px;
   line-height: 21px;
 }
 
@@ -378,14 +425,16 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 8px;
+  padding: 6px 8px 6px 6px;
   border-top: 1px solid var(--dsw-alias-border-l1);
 }
 
 .counter {
   margin-left: auto;
-  font-size: 11.5px;
+  font-size: 11px;
+  line-height: 16px;
   color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
 }
 
 /* 参考图 */
@@ -404,45 +453,48 @@
 }
 
 .refAdd {
-  width: 68px;
-  height: 68px;
+  width: 64px;
+  height: 64px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 2px;
-  border: 1px dashed var(--dsw-alias-border-l4);
-  border-radius: var(--dsw-radius-sm);
-  background: var(--dsw-alias-bg-layer-2);
+  border: 1.5px dashed var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-multi-select);
   color: var(--dsw-alias-label-secondary);
   font: inherit;
   font-size: 11.5px;
   cursor: pointer;
+  transition: border-color .15s ease, color .15s ease, background .15s ease;
 }
 
 .refAdd:hover:not(:disabled) {
-  border-color: var(--dsw-alias-brand-primary);
-  color: var(--dsw-alias-label-secondary);
+  border-color: var(--dsw-alias-state-business-primary);
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-layer-1);
 }
 
 .refAdd:disabled { cursor: not-allowed; opacity: .5; }
 
 .refThumb {
   position: relative;
-  width: 68px;
-  height: 68px;
-  border-radius: var(--dsw-radius-sm);
+  width: 64px;
+  height: 64px;
+  border-radius: var(--dsw-radius-md);
   overflow: hidden;
-  border: 1px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-bg-layer-2);
+  border: 1px solid var(--dsw-alias-border-l1);
+  background: var(--dsw-alias-bg-multi-select);
 }
 
 .refThumb .rm {
   position: absolute;
-  top: 2px;
-  right: 2px;
+  top: 3px;
+  right: 3px;
   width: 18px;
   height: 18px;
+  padding: 0;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -457,17 +509,19 @@
    */
   background: rgba(0, 0, 0, 0.62);
   color: #fff;
-  font-size: 11.5px;
   line-height: 1;
   cursor: pointer;
+  transition: background .15s ease;
 }
+
+.refThumb .rm:hover { background: rgba(0, 0, 0, 0.8); }
 
 .refThumb .tag {
   position: absolute;
   left: 3px;
   bottom: 3px;
-  padding: 0 4px;
-  border-radius: 4px;
+  padding: 0 5px;
+  border-radius: 6px;
   /*
    * 2026-12-01 P1-5：徽章遮罩不再跟随 `--dsw-alias-bg-mask-1`。
    *
@@ -477,8 +531,8 @@
    */
   background: rgba(0, 0, 0, 0.62);
   color: #fff;
-  font-size: 10.5px;
-  line-height: 15px;
+  font-size: 11px;
+  line-height: 16px;
 }
 
 /*
@@ -487,8 +541,8 @@
  * 「这张图管什么」，贴错顺序等于把衣服贴到脸上。
  */
 .refThumb .tagSlot {
-  background: var(--dsw-alias-brand-primary);
-  color: var(--dsw-alias-label-inverse, #fff);
+  background: var(--dsw-alias-state-business-primary);
+  color: #fff;
   font-weight: 500;
   letter-spacing: 0.2px;
 }
@@ -496,7 +550,7 @@
 /* 参考图分工那一行说明（「这条提示词要求 2 张参考图：1 面部 · 2 服装」）。 */
 .refPlan {
   margin: 0 0 6px;
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--dsw-alias-label-secondary);
   line-height: 1.5;
 }
@@ -508,7 +562,7 @@
  * 两列网格 —— 5 项 = 3 行 ≈ 100px（原来 176px），纵向省掉约 75px。
  * 标签固定 50px（最长的「输出格式」4 个汉字 × 12px = 48px），控件吃掉剩余宽度。
  */
-.params { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; }
+.params { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; }
 
 .paramField {
   display: flex;
@@ -519,9 +573,9 @@
 
 .paramLabel {
   flex: none;
-  width: 50px;
-  font-size: 12px;
-  line-height: 16px;
+  width: 54px;
+  font-size: 12.5px;
+  line-height: 18px;
   color: var(--dsw-alias-label-secondary);
   white-space: nowrap;
   overflow: hidden;
@@ -534,12 +588,13 @@
   align-items: center;
   flex: 1 1 auto;
   min-width: 0;
-  height: 28px;
-  padding: 0 24px 0 8px;
+  height: 30px;
+  padding: 0 24px 0 9px;
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: var(--dsw-radius-sm);
-  background: var(--dsw-alias-button-elevated-fill);
+  background: var(--dsw-alias-bg-multi-select);
   font-size: 12.5px;
+  transition: border-color .15s ease, box-shadow .15s ease;
 }
 
 .select:hover { border-color: var(--dsw-alias-border-l4); }
@@ -551,7 +606,10 @@
  * 几乎看不出来。边框色与 `.paramInput:focus-within` 同口径；焦点环只在**键盘聚焦**时
  * （`:focus-visible`）加，鼠标点选不闪一圈环。
  */
-.select:focus-within { border-color: var(--dsw-alias-state-business-primary); }
+.select:focus-within {
+  border-color: var(--dsw-alias-state-business-primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-state-business-primary) 14%, transparent);
+}
 
 .select:has(> select:focus-visible) {
   outline: 2px solid var(--dsw-alias-state-business-primary);
@@ -585,14 +643,18 @@
   align-items: center;
   flex: 1 1 auto;
   min-width: 0;
-  height: 28px;
-  padding: 0 8px;
+  height: 30px;
+  padding: 0 9px;
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: var(--dsw-radius-sm);
-  background: var(--dsw-alias-button-elevated-fill);
+  background: var(--dsw-alias-bg-multi-select);
+  transition: border-color .15s ease, box-shadow .15s ease;
 }
 
-.paramInput:focus-within { border-color: var(--dsw-alias-state-business-primary); }
+.paramInput:focus-within {
+  border-color: var(--dsw-alias-state-business-primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-state-business-primary) 14%, transparent);
+}
 
 .paramInput input {
   width: 100%;
@@ -631,8 +693,8 @@
   gap: 5px;
   /* 2026-11-29 P3-2：11.5px 是左栏最小的一档，混在参数说明里读不出来；提到 12px，
    * 与 `.savedTag` 同一档。 */
-  font-size: 12px;
-  line-height: 17px;
+  font-size: 12.5px;
+  line-height: 18px;
   /* 对比度整改，手法与 `.savedTag` 一致（同一档「往墨色压」的做法）：
    * 原来直接用 warn 橙 #dd8629，白底只有 2.79:1，远低于 4.5:1。这里把它与
    * neutral-bluish-1000（#0f1115）按 60/40 混合 → #8b5721，白底 6.03:1、
@@ -653,11 +715,11 @@ body[data-ds-dark-theme] .paramsNoteWarn { color: var(--dsw-alias-state-warning-
   gap: 7px;
   flex: 1 1 auto;
   min-width: 0;
-  height: 28px;
-  padding: 0 8px;
+  height: 30px;
+  padding: 0 9px;
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: var(--dsw-radius-sm);
-  background: var(--dsw-alias-button-elevated-fill);
+  background: var(--dsw-alias-bg-multi-select);
   color: inherit;
   font: inherit;
   font-size: 12.5px;
@@ -779,7 +841,7 @@ body[data-ds-dark-theme] .paramsNoteWarn { color: var(--dsw-alias-state-warning-
 .result {
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto auto;
-  gap: 10px;
+  gap: 0;
   /* 2026-11-21 批三 §2.2：弹性栏宽 + 换行门槛（与左栏 300+320=620 处一起折行）。
      780 只在换行态生效，保证单列后预览 + 动作条 + 两行历史仍能一屏放下、不被裁。 */
   flex: 1 1 320px;
@@ -791,8 +853,15 @@ body[data-ds-dark-theme] .paramsNoteWarn { color: var(--dsw-alias-state-warning-
    */
   min-height: 0;
   min-height: 780px;
-  padding: 12px 20px;
+  margin: 12px 16px 14px 16px;
+  padding: 0;
   overflow: hidden;
+  /* B 方案：整栏结果区 = 一张白卡（16 圆角 / 发丝边 / 轻阴影），
+     stage / 结果条 / 历史三段用 1px 发丝线分隔（见 .resultBar / .history）。 */
+  border-radius: var(--dsw-radius-lg);
+  border: 1px solid var(--dsw-alias-border-l1);
+  background: var(--dsw-alias-bg-layer-1);
+  box-shadow: 0 1px 2px var(--dsw-alias-border-l1), 0 12px 28px -22px var(--dsw-alias-bg-mask-2);
   /*
    * 预览高度上限（老板 2026-11-16：400 高已经不够看，红框处还空）。
    * **单源**：舞台的 `max-height` 与图片宽度换算都读它
@@ -807,21 +876,51 @@ body[data-ds-dark-theme] .paramsNoteWarn { color: var(--dsw-alias-state-warning-
   --stage-max-h: 640px;
 }
 
+/* 舞台外层：给卡内画布留 12px 白边（画布本身圆角 12、浅灰底）。 */
+.stageArea {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  min-width: 0;
+  padding: 12px 12px 10px;
+  overflow: hidden;
+}
+
 .stage {
   position: relative;
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
   min-height: 0;
   /* 预览上限：与宽度换算共用同一个变量（见 `.result` 上的注释）。 */
   max-height: var(--stage-max-h);
-  /* 画布贴着图片宽度收紧并居中（竖图时不横铺一整条灰带）。 */
-  justify-self: center;
   max-width: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: var(--dsw-radius-sm);
+  border-radius: var(--dsw-radius-md);
   /* 工作台：画布用底色，不画框 —— 图像本身才是内容 */
   background: var(--dsw-alias-bg-multi-select);
   overflow: hidden;
+}
+
+/*
+ * 点阵画布空态（B 方案，2026-12-31）：
+ * 空态 / 生成中 / 出错时在浅灰画布上铺点阵（border 色），用椭圆 mask 让四周淡出；
+ * 深色主题下 border 色自动变浅，mask 只做透明度，所以不用单独写深色覆盖。
+ * 出图态由 `.stage:has(.artFrame)` 把背景收透明，点阵只出现在 `.stageBlank` 上。
+ */
+.stageBlank::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(var(--dsw-alias-border-l2) 1px, transparent 1.2px);
+  background-size: 22px 22px;
+  background-position: 11px 11px;
+  -webkit-mask-image: radial-gradient(ellipse 62% 60% at 50% 50%, #000 0%, transparent 100%);
+  mask-image: radial-gradient(ellipse 62% 60% at 50% 50%, #000 0%, transparent 100%);
+  pointer-events: none;
 }
 
 /*
@@ -844,9 +943,9 @@ body[data-ds-dark-theme] .paramsNoteWarn { color: var(--dsw-alias-state-warning-
  * 41~48px）。宽度方向一律靠弹性，不写任何宽度断点 —— 见 .body2 上方的说明。
  */
 @media (max-height: 608px) {
-  .composerBody { gap: 8px; padding: 8px 12px 6px 16px; }
+  .composerBody { gap: 8px; padding: 8px 12px 6px 12px; }
   /* 高度档只收紧留白：行模板/历史条格数保持基线不动（避免两套几何互相打架）。 */
-  .history { padding-top: 6px; }
+  .history { padding: 8px 14px 10px; }
 }
 
 @media (max-height: 528px) {
@@ -865,6 +964,8 @@ body[data-ds-dark-theme] .paramsNoteWarn { color: var(--dsw-alias-state-warning-
 }
 
 .stageInner {
+  position: relative;
+  z-index: 1;
   width: 100%;
   height: 100%;
   display: flex;
@@ -880,14 +981,17 @@ body[data-ds-dark-theme] .paramsNoteWarn { color: var(--dsw-alias-state-warning-
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 56px;
-  height: 56px;
-  border-radius: var(--dsw-radius-md);
-  background: var(--dsw-alias-bg-multi-select);
-  color: var(--dsw-alias-label-caption);
+  width: 54px;
+  height: 54px;
+  border-radius: var(--dsw-radius-lg);
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-secondary);
+  box-shadow: 0 6px 18px -10px var(--dsw-alias-bg-mask-2);
+  margin-bottom: 2px;
 }
 
-.stageTitle { font-size: 13.5px; color: var(--dsw-alias-label-secondary); }
+.stageTitle { font-size: 14px; font-weight: 600; color: var(--dsw-alias-label-primary); }
 
 .stageDesc {
   font-size: 12.5px;
@@ -908,7 +1012,7 @@ body[data-ds-dark-theme] .paramsNoteWarn { color: var(--dsw-alias-state-warning-
   width: min(100cqw, calc(100cqh * var(--art-ratio, 1)));
   max-width: 100%;
   max-height: 100%;
-  border-radius: var(--dsw-radius-sm);
+  border-radius: var(--dsw-radius-md);
   overflow: hidden;
   box-shadow: 0 8px 28px var(--dsw-alias-bg-mask-2);
   background: var(--dsw-alias-bg-multi-select);
@@ -946,7 +1050,7 @@ body[data-ds-dark-theme] .paramsNoteWarn { color: var(--dsw-alias-state-warning-
   gap: 5px;
   height: 22px;
   padding: 0 8px;
-  border-radius: 12px;
+  border-radius: 6px;
   /*
    * 2026-12-01 P1-5：徽章遮罩不再跟随 `--dsw-alias-bg-mask-1`。
    *
@@ -972,7 +1076,7 @@ body[data-ds-dark-theme] .paramsNoteWarn { color: var(--dsw-alias-state-warning-
   padding: 0 8px;
   display: inline-flex;
   align-items: center;
-  border-radius: 12px;
+  border-radius: 6px;
   /*
    * 2026-12-01 P1-5：徽章遮罩不再跟随 `--dsw-alias-bg-mask-1`。
    *
@@ -992,7 +1096,7 @@ body[data-ds-dark-theme] .paramsNoteWarn { color: var(--dsw-alias-state-warning-
   height: 26px;
   border-radius: 50%;
   border: 2px solid var(--dsw-alias-border-l4);
-  border-top-color: var(--dsw-alias-brand-primary);
+  border-top-color: var(--dsw-alias-state-business-primary);
   animation: spin .8s linear infinite;
 }
 
@@ -1011,7 +1115,7 @@ body[data-ds-dark-theme] .paramsNoteWarn { color: var(--dsw-alias-state-warning-
   height: 100%;
   width: 42%;
   border-radius: 2px;
-  background: var(--dsw-alias-brand-primary);
+  background: var(--dsw-alias-state-business-primary);
   animation: slide 1.4s var(--ds-ease-in-out) infinite;
 }
 
@@ -1033,8 +1137,8 @@ body[data-ds-dark-theme] .paramsNoteWarn { color: var(--dsw-alias-state-warning-
   justify-content: center;
   width: 44px;
   height: 44px;
-  border-radius: 50%;
-  background: var(--dsw-alias-code-diff-deleted);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-interactive-bg-hover-danger);
   color: var(--dsw-alias-state-error-primary);
 }
 
@@ -1042,7 +1146,7 @@ body[data-ds-dark-theme] .paramsNoteWarn { color: var(--dsw-alias-state-warning-
   max-width: 460px;
   text-align: left;
   border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: var(--dsw-radius-sm);
+  border-radius: var(--dsw-radius-md);
   background: var(--dsw-alias-bg-layer-1);
   padding: 10px 12px;
   font-family: var(--ds-font-family-code);
@@ -1063,8 +1167,11 @@ body[data-ds-dark-theme] .paramsNoteWarn { color: var(--dsw-alias-state-warning-
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
+  padding: 10px 16px;
+  /* 三段之间的 1px 发丝线分隔（stage / 结果条 / 历史）。 */
+  border-top: 1px solid var(--dsw-alias-border-l1);
 }
 
 /* 一条结果行：左内容可缩（省略号），右内容钉住不缩。
@@ -1084,18 +1191,19 @@ body[data-ds-dark-theme] .paramsNoteWarn { color: var(--dsw-alias-state-warning-
   flex: none;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 6px;
   margin-left: auto;
 }
 
-/* 2026-11-16：结果行里的按钮比通用 btnSm 再小一档（22px / 12px 字），
- * 五个按钮并排才不会把参数行挤成两行。 */
+/* B 方案：结果动作条按钮统一 26px 高、圆角 8（五个按钮并排不挤成两行）。 */
 .resultActions .btn {
-  height: 22px;
-  padding: 0 8px;
-  gap: 4px;
-  font-size: 12px;
-  border-radius: var(--dsw-radius-xs);
+  height: 26px;
+  padding: 0 9px;
+  gap: 5px;
+  font-size: 12.5px;
+  border-radius: var(--dsw-radius-sm);
 }
 
 .resultBar .spacer { flex: 1; }
@@ -1118,8 +1226,8 @@ body[data-ds-dark-theme] .paramsNoteWarn { color: var(--dsw-alias-state-warning-
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
-  line-height: 18px;
+  font-size: 12.5px;
+  line-height: 19px;
   /* 2026-11-21 批一 UI-05：green-500 #22c55e 是「状态点亮绿」，当正文色在白底只有
    * 2.28（深色底 8.00 反而合格 —— 明暗结论相反）。浅色往墨色压一档到 #1a7d41
    * （= green-500 60% + bluish-1000 40%）→ 5.18；深色保持原绿，见下一条覆盖。 */
@@ -1163,7 +1271,7 @@ body[data-ds-dark-theme] .savedTag { color: var(--dsw-alias-state-success-primar
   text-overflow: ellipsis;
   white-space: nowrap;
   padding: 1px 6px;
-  border-radius: var(--dsw-radius-xs);
+  border-radius: 6px;
   border: 1px solid var(--dsw-alias-border-l1);
   background: var(--dsw-alias-bg-multi-select);
   color: var(--dsw-alias-label-secondary);
@@ -1191,9 +1299,9 @@ body[data-ds-dark-theme] .savedTag { color: var(--dsw-alias-state-success-primar
 
 .factMore {
   flex: none;
-  height: 18px;
+  height: 20px;
   padding: 0 6px;
-  border-radius: var(--dsw-radius-xs);
+  border-radius: 6px;
   border: 1px solid var(--dsw-alias-border-l1);
   background: transparent;
   color: var(--dsw-alias-label-secondary);
@@ -1209,7 +1317,7 @@ body[data-ds-dark-theme] .savedTag { color: var(--dsw-alias-state-success-primar
   /* 定高行：不许把网格撑破（两行缩略 + 头部 + 自绘滚动条 ≈ 210px）。 */
   min-height: 0;
   /* 历史紧跟动作条（不再贴底）：窗口底可能被任务栏挡住，贴底会让第二行消失。 */
-  padding-top: 10px;
+  padding: 10px 16px 12px;
   border-top: 1px solid var(--dsw-alias-border-l1);
   min-width: 0;
 }
@@ -1235,6 +1343,10 @@ body[data-ds-dark-theme] .savedTag { color: var(--dsw-alias-state-success-primar
   white-space: nowrap;
 }
 
+/* B 方案：标题提为主文字色 / 600，计数与提示保持次级色。 */
+.historyTitle { color: var(--dsw-alias-label-primary); font-weight: 600; flex: none; }
+.historyCount { color: var(--dsw-alias-label-secondary); flex: none; }
+
 /* 图标也不许被压缩（图标没有文字可省略，压小了只会变形）。 */
 .historyHead > svg { flex: none; }
 
@@ -1248,23 +1360,25 @@ body[data-ds-dark-theme] .savedTag { color: var(--dsw-alias-state-success-primar
   flex: none;
   margin-left: auto;
   min-height: 24px;
-  padding: 0 9px;
-  border: 1px solid var(--dsw-alias-border-l3);
-  border-radius: 12px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 6px;
   background: none;
   color: var(--dsw-alias-label-secondary);
   font: inherit;
-  font-size: 12px;
+  font-size: 11.5px;
   cursor: pointer;
+  transition: background .15s ease, color .15s ease;
 }
 
 .historyHead .more:hover {
   color: var(--dsw-alias-label-primary);
-  border-color: var(--dsw-alias-border-l4);
+  background: var(--dsw-alias-interactive-bg-hover);
 }
 
 .historyHead .clear {
-  margin-left: 8px;
+  /* 没有「查看全部」时由清空自己把右侧空间吃掉（贴右）；有 more 时覆盖为 2px。 */
+  margin-left: auto;
   min-height: 24px;
   flex: none;
   color: var(--dsw-alias-label-secondary);
@@ -1272,10 +1386,18 @@ body[data-ds-dark-theme] .savedTag { color: var(--dsw-alias-state-success-primar
   background: none;
   border: 0;
   font: inherit;
-  padding: 0;
+  font-size: 11.5px;
+  padding: 0 7px;
+  border-radius: 6px;
+  transition: background .15s ease, color .15s ease;
 }
 
-.historyHead .clear:hover { color: var(--dsw-alias-label-secondary); }
+.historyHead .clear:hover {
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.historyHead .more + .clear { margin-left: 2px; }
 
 /*
  * 行内提示（2026-10-18）。
@@ -1328,7 +1450,7 @@ body[data-ds-dark-theme] .savedTag { color: var(--dsw-alias-state-success-primar
   padding: 4px;
   display: flex;
   flex-direction: column;
-  border-radius: var(--dsw-radius-sm);
+  border-radius: var(--dsw-radius-md);
   border: 1px solid var(--dsw-alias-border-l2);
   background: var(--dsw-alias-bg-overlay);
   box-shadow: 0 12px 32px var(--dsw-alias-bg-mask-2);
@@ -1375,6 +1497,11 @@ body[data-ds-dark-theme] .savedTag { color: var(--dsw-alias-state-success-primar
   gap: 8px;
 }
 
+/* 空态：没有条目时不要按 76px 的列宽把「还没有历史记录。」折成两行。 */
+.historyStrip[data-empty] {
+  display: block;
+}
+
 /*
  * 滚动容器 + **自绘常显滚动条**（老板 2026-11-16 截图 ④）。
  *
@@ -1404,7 +1531,7 @@ body[data-ds-dark-theme] .savedTag { color: var(--dsw-alias-state-success-primar
  * 用内缩 2px 的 outline，避免被外层的 `overflow: hidden` 裁掉。
  */
 .historyViewport:focus-visible {
-  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline: 2px solid var(--dsw-alias-state-business-primary);
   outline-offset: -2px;
   border-radius: 6px;
 }
@@ -1480,22 +1607,24 @@ body[data-ds-dark-theme] .savedTag { color: var(--dsw-alias-state-success-primar
   width: 76px;
   height: 76px;
   padding: 0;
-  border-radius: var(--dsw-radius-sm);
+  border-radius: 10px;
   overflow: hidden;
-  border: 1.5px solid transparent;
+  border: 2px solid transparent;
   background: var(--dsw-alias-bg-multi-select);
   cursor: pointer;
+  transition: border-color .15s ease;
 }
 
 .histItem:hover { border-color: var(--dsw-alias-border-l4); }
-.histItem[aria-current="true"] { border-color: var(--dsw-alias-brand-primary); }
+/* 选中：2px 主题蓝描边（B 方案统一视觉）。 */
+.histItem[aria-current="true"] { border-color: var(--dsw-alias-state-business-primary); }
 
 .histItem .hcost {
   position: absolute;
   right: 3px;
   bottom: 3px;
   padding: 0 4px;
-  border-radius: 4px;
+  border-radius: 6px;
   /*
    * 2026-12-01 P1-5：徽章遮罩不再跟随 `--dsw-alias-bg-mask-1`。
    *
@@ -1506,7 +1635,7 @@ body[data-ds-dark-theme] .savedTag { color: var(--dsw-alias-state-success-primar
   background: rgba(0, 0, 0, 0.62);
   color: #fff;
   font-family: var(--ds-font-family-code);
-  font-size: 10.5px;
+  font-size: 11px;
   line-height: 15px;
 }
 
@@ -1529,7 +1658,7 @@ body[data-ds-dark-theme] .savedTag { color: var(--dsw-alias-state-success-primar
   max-height: 100%;
   display: flex;
   flex-direction: column;
-  border-radius: var(--dsw-radius-panel);
+  border-radius: var(--dsw-radius-lg);
   border: 1px solid var(--dsw-alias-border-l2);
   background: var(--dsw-alias-bg-overlay);
   box-shadow: 0 24px 64px var(--dsw-alias-bg-mask-3);
@@ -1543,7 +1672,7 @@ body[data-ds-dark-theme] .savedTag { color: var(--dsw-alias-state-success-primar
   padding: 16px 20px 12px;
 }
 
-.modalHead h2 { margin: 0; font-size: 17px; font-weight: 600; }
+.modalHead h2 { margin: 0; font-size: 16.5px; font-weight: 600; }
 .modalHead .sub { font-size: 12.5px; color: var(--dsw-alias-label-secondary); }
 
 .modalBody {
@@ -1686,7 +1815,7 @@ body[data-ds-dark-theme] .savedTag { color: var(--dsw-alias-state-success-primar
   flex: 1;
   height: 24px;
   border: 0;
-  border-radius: var(--dsw-radius-xs);
+  border-radius: 6px;
   background: transparent;
   color: var(--dsw-alias-label-secondary);
   font: inherit;
@@ -1790,10 +1919,10 @@ body[data-ds-dark-theme] .savedTag { color: var(--dsw-alias-state-success-primar
 .modelItem .caps { display: flex; gap: 4px; }
 
 .cap {
-  font-size: 10.5px;
+  font-size: 11px;
   line-height: 15px;
   padding: 0 4px;
-  border-radius: 4px;
+  border-radius: 6px;
   background: var(--dsw-alias-bg-multi-select);
   color: var(--dsw-alias-label-secondary);
 }

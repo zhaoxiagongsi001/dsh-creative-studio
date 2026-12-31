@@ -440,6 +440,16 @@ const reversePane = render(h(clientExports.ReversePane, { onUsePrompt: () => {} 
 checkContains(reversePane, '把图片拖到这里', '反推：空图态有拖入提示')
 checkContains(reversePane, '拖入 / Ctrl+V / 点击', '反推：三种选图入口都写出来了')
 checkContains(reversePane, '反推', '反推：主按钮存在')
+// 2026-12-31 v0.7.0 B 方案：空态模板与真实输出 0–6 段对齐；默认不渲染「已改 0 项」；不加入最近作品/示例提示词。
+checkContains(reversePane, '还没有提示词', '反推：空态保留「还没有提示词」')
+check(
+  '反推：空态模板含 0–6 全部段名（含「风格」「约束条件」）',
+  ['任务目标', '主体与神态', '风格', '镜头与构图', '场景元素与环境', '场景光照与影调', '约束条件'].every((name) => reversePane.includes(`>${name}</span>`)),
+  '模板段名应为 0 任务目标 / 1 主体与神态 / 2 风格 / 3 镜头与构图 / 4 场景元素与环境 / 5 场景光照与影调 / 6 约束条件',
+)
+checkNotContains(reversePane, '已改 0 项', '反推：默认参数不渲染「已改 0 项」（仅 N>0 时出现）')
+checkNotContains(reversePane, '最近作品', '反推：B 方案不加入「最近作品」')
+checkNotContains(reversePane, '示例提示词', '反推：B 方案不加入「示例提示词」')
 
 // 2026-11-16 老板截图 ①：「用这段去生图」从右栏底部挪到反推按钮右侧。
 // 位置用渲染顺序证明 —— 它必须落在反推那一行（actRow）里，且底部动作条里不再有第二个。
@@ -916,6 +926,23 @@ check(
   (historyMarkup.match(/aria-current|class="[^"]*histItem/g) ?? []).length >= 40,
   `条目 DOM 数=${(historyMarkup.match(/histItem/g) ?? []).length}`,
 )
+const historyEmptyMarkup = render(h(clientExports.HistoryStrip, {
+  items: [],
+  selectedId: undefined,
+  onSelect: () => {},
+  onClear: () => {},
+}), 'HistoryStrip（空）')
+checkContains(historyEmptyMarkup, '还没有历史记录', '历史条：空态保留提示')
+checkContains(historyEmptyMarkup, 'data-empty', '历史条：空态打标（避免 76px 网格列把提示折成两行）')
+{
+  const historyPanelCss = readFileSync(path.join(root, 'src', 'client', 'panel.module.css'), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+  check(
+    '历史条：空态切为块级布局（不按 76px 列宽折行）',
+    /\.historyStrip\[data-empty\]\s*\{[^}]*display:\s*block/.test(historyPanelCss),
+    historyPanelCss.slice(historyPanelCss.indexOf('.historyStrip[data-empty]'), historyPanelCss.indexOf('.historyStrip[data-empty]') + 100),
+  )
+}
 
 // 插件根节点必须顶格「视口剩余高度」（2026-11-16 老板连报三次底部被切的根因）：
 // 外壳容器是内容高度时，`height: 100%` 退化成 auto → 面板比窗口高 → 底部被窗口边缘切掉，

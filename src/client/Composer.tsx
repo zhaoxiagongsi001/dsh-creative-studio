@@ -8,7 +8,7 @@
  *   - 参考图只接受图片；超过上限直接拒绝并提示，不静默丢弃。
  */
 import { useEffect, useRef, useState } from 'react'
-import { CheckIcon, ChevronIcon, GearIcon, InfoIcon, ListIcon, PlusIcon, SparkIcon, StopIcon, WarnIcon } from './icons.tsx'
+import { CheckIcon, ChevronIcon, GearIcon, InfoIcon, ListIcon, PlusIcon, SparkIcon, StopIcon, WarnIcon, XIcon } from './icons.tsx'
 import type { ModelOption, OutputFormat, ParameterField, ReferenceSlotPlan } from './types.ts'
 import { readPasteImages } from '../shared/paste.ts'
 import css from './panel.module.css'
@@ -1011,6 +1011,8 @@ export function Composer(props: ComposerProps): React.JSX.Element {
        * 无论提示词多长、参数多少行，模型选择永远在视野里。
        */}
       <div className={css.composerBody}>
+      {/* B 方案：提示词 + 参考图 + 生成条收进同一张白卡，参数区单独一张白卡。 */}
+      <div className={css.compose}>
       {/* 提示词块撑满内容区的剩余高度（2026-11-16 老板截图 ②）：下面那块空白原来
           空在参数区与模型行之间，现在全部给提示词框 —— 其余区块（参考图 / 生成 /
           参数）自然整体下移。 */}
@@ -1106,7 +1108,7 @@ export function Composer(props: ComposerProps): React.JSX.Element {
                     data URL**（面板被换成一张图）。这一张不需要拖，直接关掉。 */}
                 <img draggable={false} src={reference.dataUrl} alt="" style={{ display: 'block', width: '100%', height: '100%', objectFit: 'cover' }} />
                 <button className={css.rm} type="button" aria-label="移除参考图" onClick={() => { props.onRemoveReference(reference.id) }}>
-                  ✕
+                  <XIcon size={11} />
                 </button>
                 {slot === undefined
                   ? <span className={css.tag}>{reference.note === undefined ? '底图' : '已缩小'}</span>
@@ -1206,8 +1208,9 @@ export function Composer(props: ComposerProps): React.JSX.Element {
           </div>
         )}
       </div>
+      </div>
 
-      <div className={css.field}>
+      <div className={`${css.field} ${css.paramcard}`}>
         <div className={css.fieldLabel}>
           参数
           <span className={css.hint}>
