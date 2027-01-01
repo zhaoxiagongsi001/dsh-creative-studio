@@ -33,6 +33,8 @@ const HEALTH_PATH = 'dsh-creative/health'
  */
 const MIN_ROOT_HEIGHT = 320
 const MIN_BODY_HEIGHT = 200
+/** 根节点实测高度 ≤ 此值时进入紧凑高度模式（由 data-studio-compact 控制，不看视口高度）。 */
+const COMPACT_ROOT_HEIGHT = 940
 
 /**
  * 后端单例。
@@ -167,6 +169,11 @@ export function StudioPanel(): React.JSX.Element {
       }
       if (height !== lastHeight) {
         lastHeight = height
+      }
+      const compact = height <= COMPACT_ROOT_HEIGHT
+      const compactAttr = compact ? 'true' : 'false'
+      if (element.dataset.studioCompact !== compactAttr) {
+        element.dataset.studioCompact = compactAttr
       }
       /*
        * 再把「内容区高度」算成像素变量下发。

@@ -8,20 +8,18 @@
 .left {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   min-height: 0;
   min-width: 0;
-  /* 2026-11-21 批三 §2.2：词模式左栏弹性栏宽（与 studio.module.css 的 .wordBodyRow 配套）。
-   * flex-grow: 0 —— 这一栏不抢右侧余量；box-sizing: border-box —— 保证 max-width 算上内边距；
-   * max-width 520 与词模式原设计口径一致（超宽屏封顶）。 */
-  flex: 0 1 31.2%;
+  /* v0.7.1 参数区左移：参数带放进左栏后，原来 31.2% / max 520 的窄栏装不下三选一和说明；
+   * 调到 40% / max 560（老板拍板 1.A）。左栏本身不再滚动，整栏内容按固定缩略图高度排下。 */
+  flex: 0 1 40%;
   min-width: 300px;
-  max-width: 520px;
+  max-width: 560px;
   box-sizing: border-box;
-  padding: 16px 0 16px 24px;
-  /* 窗口压矮时允许滚，不要把「反推」按钮裁掉（2026-11-17 实测 1024×768）。 */
-  overflow-y: auto;
-  overflow-x: hidden;
+  padding: 14px 0 14px 24px;
+  /* 不要内部滚动：正常桌面高度下整栏一次排清；极矮窗口由外层 .wordBodyRow 的兜底滚动接管。 */
+  overflow: visible;
 }
 
 .rowLabel {
@@ -42,11 +40,13 @@
   white-space: nowrap;
 }
 
-/* 有图态：白卡预览区吃满剩余高度（圆角 16、发丝线 + 轻阴影） */
+/* 参考图区固定高度：空态 = 196px 上传卡 + 12px 间距 + 18px 提示 = 226px；
+ * 有图态复用同一高度（预览 + 底部元信息行），参数带不会因有图/无图上下跳。 */
 .imgZone {
   position: relative;
-  flex: 1;
-  min-height: 240px;
+  flex: none;
+  height: 226px;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
@@ -209,9 +209,9 @@ body[data-ds-dark-theme] .imgDrop:hover .dropIcon { color: var(--dsw-static-deep
   margin-top: auto;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   flex: none;
-  padding-top: 4px;
+  padding-top: 2px;
 }
 
 .actRow {
@@ -323,7 +323,7 @@ body[data-ds-dark-theme] .imgDrop:hover .dropIcon { color: var(--dsw-static-deep
 .noticeErr { color: var(--dsw-alias-state-error-primary); }
 .noticeOk { color: var(--dsw-alias-state-success-primary); }
 
-/* ------------------------------------------------------------ 右：产物 */
+/* ------------------------------------------------------------ 右：提示词产物（参数带 v0.7.1 起在左栏） */
 
 .right {
   display: flex;
@@ -331,6 +331,9 @@ body[data-ds-dark-theme] .imgDrop:hover .dropIcon { color: var(--dsw-static-deep
   gap: 14px;
   min-height: 0;
   min-width: 0;
+  /* min-height 620 是含内边距的整栏高度；不设 border-box 时内边距会额外多出 32px，
+   * 在 768 高的窗口里把外层 .wordBodyRow 撑出 4px 兜底滚动。 */
+  box-sizing: border-box;
   /* 2026-11-21 批三 §2.2：右栏弹性栏宽 + 换行门槛（左 300 + 右 320 + 间隙 18 = 638，
      面板比这窄时由 studio.module.css 的容器查询切成竖排）。 */
   flex: 1 1 320px;
@@ -346,14 +349,14 @@ body[data-ds-dark-theme] .imgDrop:hover .dropIcon { color: var(--dsw-static-deep
 /* 「全部档位说明」弹层已下线；规则保留（render-check M6 断言查它），打开时锁右栏滚动。 */
 .right[data-atlas-open] { overflow: hidden; }
 
-/* 参数带：白卡（16 圆角、发丝边、轻阴影、padding 约 15px 18px 14px） */
+/* 参数带：白卡（16 圆角、发丝边、轻阴影、padding 12px 18px；紧凑高度 7px 18px） */
 .band {
   flex: none;
   display: flex;
   flex-direction: column;
   gap: 0;
   box-sizing: border-box;
-  padding: 15px 18px 14px;
+  padding: 12px 18px;
   border: 1px solid var(--dsw-alias-border-l1);
   border-radius: var(--dsw-radius-lg);
   background: var(--dsw-alias-bg-layer-1);
@@ -366,7 +369,7 @@ body[data-ds-dark-theme] .imgDrop:hover .dropIcon { color: var(--dsw-static-deep
   flex-wrap: wrap;
   gap: 6px 10px;
   min-width: 0;
-  margin-bottom: 8px;
+  margin-bottom: 6px;
 }
 
 .bandTitle {
@@ -439,7 +442,7 @@ body[data-ds-dark-theme] .imgDrop:hover .dropIcon { color: var(--dsw-static-deep
   word-break: break-word;
 }
 
-/* 参数行：标签列 44px，每行约 36px，说明文字 11.5 次级色、过长省略 */
+/* 参数行：标签列 44px（≤1000px 容器时 40px），行高约 34px；说明文字 11.5 次级色，允许换行不省略 */
 .optRow {
   display: flex;
   align-items: center;
@@ -447,8 +450,8 @@ body[data-ds-dark-theme] .imgDrop:hover .dropIcon { color: var(--dsw-static-deep
   flex-wrap: wrap;
   flex: none;
   min-width: 0;
-  min-height: 36px;
-  padding: 2px 0;
+  min-height: 34px;
+  padding: 1px 0;
 }
 
 .band .cl {
@@ -466,14 +469,17 @@ body[data-ds-dark-theme] .imgDrop:hover .dropIcon { color: var(--dsw-static-deep
 
 .rowHint {
   flex: 1 1 60px;
-  min-width: 0;
+  /* 剩余宽度不足时不硬挤成 2–4 个字一行，整条说明落到下一行（保留 1024 的 115px 双行）。 */
+  min-width: 100px;
   font-size: 11.5px;
   line-height: 18px;
   color: var(--dsw-alias-label-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  /* 左栏比旧右栏窄：说明允许换行，别把「主体是人……」这类关键口径省略掉。 */
+  white-space: normal;
 }
+
+/* 主体说明单独占第二行：否则在 560 窄栏里会被挤成两行，把「参考图」拆在行尾/行首。 */
+.optRow[data-act="subject-row"] .rowHint { flex-basis: 100%; }
 
 /* 组头「要改的部位 / 没点到的部位原样保留」 */
 .groupHead {
@@ -481,8 +487,8 @@ body[data-ds-dark-theme] .imgDrop:hover .dropIcon { color: var(--dsw-static-deep
   align-items: baseline;
   gap: 8px;
   min-width: 0;
-  margin-top: 4px;
-  padding: 11px 0 4px;
+  margin-top: 2px;
+  padding: 8px 0 3px;
 }
 
 .groupName {
@@ -687,7 +693,7 @@ body[data-ds-dark-theme] .refNo { color: var(--dsw-static-deepseek-300); }
   align-items: center;
   gap: 6px;
   min-width: 0;
-  padding: 10px 0 0;
+  padding: 8px 0 0;
   font-size: 11.5px;
   line-height: 18px;
   color: var(--dsw-alias-label-secondary);
@@ -1099,6 +1105,32 @@ body[data-ds-dark-theme] .navPillOn { color: var(--dsw-static-deepseek-300); }
   .tplList { margin-top: 4px; }
   .tplItem { grid-template-columns: 22px minmax(0, 1fr); padding: 2px; line-height: 16px; }
 }
+
+/* 641–1000 的中窄面板仍走两栏，但左栏宽度有限：收紧参数控件横向留白，
+ * 让「换脸 / 换身材 / 换服装 / 换姿势」标签与三选一保持同一行（UI 评审 P2-1）。
+ * 同时给自填输入框最小宽度，警告语换到下一行；1000 是输入框剩余宽度的临界值，
+ * 再宽时基础规则下输入框自然 ≥160px，避免 821px 出现新的挤压悬崖（OCR 复审 M2）。 */
+@container wordbody (max-width: 1000px) {
+  .band .cl { width: 40px; }
+  .band .segBtn { padding-left: 9px; padding-right: 9px; }
+  .textRow { flex-wrap: wrap; }
+  .textInput { flex: 1 1 160px; }
+  .textRow .warnText { flex: 1 1 100%; padding-left: 48px; }
+}
+
+/* 紧凑高度模式：StudioPanel 按实测根高（≤940px）写 data-studio-compact；
+ * 不按窗口高度判断（宿主顶栏占位后，960 窗口的面板根高约 900–920）。
+ * 先让底注让位并收紧垂直间距，保证 1366×768 等常见笔记本和 1536×960 真机根高下
+ * 按「反推」不被折到首屏外；参考图区仍固定 226px，不随参数变化收缩。 */
+[data-studio-compact="true"] .left { gap: 5px; padding-top: 10px; padding-bottom: 4px; }
+[data-studio-compact="true"] .band { padding: 7px 18px; }
+[data-studio-compact="true"] .bandTop { margin-bottom: 2px; }
+[data-studio-compact="true"] .groupHead { margin-top: 0; padding: 6px 0 2px; }
+[data-studio-compact="true"] .refHint { padding-top: 4px; }
+[data-studio-compact="true"] .leftFoot { gap: 2px; padding-top: 0; }
+[data-studio-compact="true"] .footNote { display: none; }
+[data-studio-compact="true"] .textRow { padding-bottom: 0; }
+[data-studio-compact="true"] .textInput { height: 30px; }
 
 /* 竖排（窄面板）：两栏共用 24px 左右外边距，接缝处不留单侧空档 */
 @container wordbody (max-width: 640px) {

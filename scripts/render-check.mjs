@@ -469,6 +469,25 @@ check(
   '反推：动作条排在按钮行之后（左栏在上、右栏在下）',
 )
 
+// v0.7.1 参数区左移（老板拍板 1.A / 3）：参数带整卡放进左栏参考图下方，右栏只留提示词。
+const leftColAt = reversePane.search(/class="[^"]*reverse_left[^"]*"/)
+const rightColAt = reversePane.search(/class="[^"]*reverse_right[^"]*"/)
+const imgZoneAt = reversePane.indexOf('reverse_imgZone')
+const bandAt = reversePane.indexOf('data-act="reverse-params"')
+const promptPanelAt = reversePane.search(/class="[^"]*reverse_promptPanel[^"]*"/)
+check(
+  '反推：参数带在左栏内，排在参考图之后、反推按钮之前',
+  leftColAt >= 0 && imgZoneAt > leftColAt && bandAt > imgZoneAt && reverseRowAt > bandAt && reverseRowAt < rightColAt
+    && (reversePane.match(/data-act="reverse-params"/g) ?? []).length === 1,
+  `left=${leftColAt} img=${imgZoneAt} params=${bandAt} row=${reverseRowAt} right=${rightColAt}`,
+)
+check(
+  '反推：右栏只放提示词，不再承载参数带',
+  rightColAt > 0 && promptPanelAt > rightColAt && bandAt < rightColAt,
+  `right=${rightColAt} prompt=${promptPanelAt} params=${bandAt}`,
+)
+checkContains(reversePane, '参数在图片下方', '反推：空态文案改为指向图片下方的参数带')
+
 // 2026-12-19 重构：旧的「参数影响」常驻条 / 「全部档位说明」弹层随旧档位一起删除。
 // 参数带底部只留一行参考图提示（与生图槽位、最终提示词分工表同源）。
 checkNotContains(reversePane, 'data-act="param-notes"', '旧「参数影响」常驻条已删')
@@ -1007,8 +1026,66 @@ checkContains(historyEmptyMarkup, 'data-empty', '历史条：空态打标（避�
   check('反推：底部按钮贴底且不被压缩', /margin-top:\s*auto/.test(foot) && /flex:\s*none/.test(foot), foot.slice(0, 100))
   const right = block('.right')
   check('反推：窗口压矮时右栏可滚（不裁切内容）', /overflow-y:\s*auto/.test(right) && /min-height:\s*0/.test(right), right.slice(0, 100))
+  check(
+    '反推：右栏 min-height 含内边距（不把外层撑出 4px 兜底滚动）',
+    /box-sizing:\s*border-box/.test(right),
+    right.slice(0, 160),
+  )
   const leftCol = block('.left')
-  check('反推：窗口压矮时左栏可滚（不裁掉底部按钮）', /overflow-y:\s*auto/.test(leftCol), leftCol.slice(0, 100))
+  const leftBlocks = [...reverseCss.matchAll(/\.left\s*\{([^}]*)\}/g)].map((match) => match[1])
+  const leftHasInnerScroll = leftBlocks.some((css) => /overflow(?:-[xy])?\s*:\s*(?:auto|scroll|hidden)/.test(css))
+  check(
+    '反推：左栏不设内部滚动（整栏一次排清，按钮不被滚动区吞掉）',
+    leftBlocks.length > 0 && /overflow:\s*visible/.test(leftBlocks[0]) && !leftHasInnerScroll,
+    leftCol.slice(0, 150),
+  )
+  check(
+    '反推：左栏按 40% / 最宽 560px 给参数区留宽',
+    /flex:\s*0\s+1\s+40%/.test(leftCol) && /max-width:\s*560px/.test(leftCol),
+    leftCol.slice(0, 180),
+  )
+  const imgZone = block('.imgZone')
+  check(
+    '反推：参考图区固定 226px（空态上传卡与有图缩略图同高，不挤参数）',
+    /flex:\s*none/.test(imgZone) && /height:\s*226px/.test(imgZone) && /min-height:\s*0/.test(imgZone),
+    imgZone.slice(0, 150),
+  )
+  const dropHeight = Number.parseInt(/height:\s*(\d+)px/.exec(block('.imgDrop'))?.[1] ?? '0', 10)
+  const emptyGap = Number.parseInt(/gap:\s*(\d+)px/.exec(block('.imgZoneEmpty'))?.[1] ?? '0', 10)
+  const tipLine = Number.parseInt(/line-height:\s*(\d+)px/.exec(block('.tip'))?.[1] ?? '0', 10)
+  check(
+    '反推：空态固定高 = 上传卡 196 + 间距 12 + 提示 18 = 226',
+    dropHeight + emptyGap + tipLine === 226,
+    `${dropHeight} + ${emptyGap} + ${tipLine} = ${dropHeight + emptyGap + tipLine}`,
+  )
+  check(
+    '反推：参数说明不被挤成窄列（min-width 100px 触发整条换到下一行）',
+    /min-width:\s*100px/.test(block('.rowHint')),
+    block('.rowHint').slice(0, 160),
+  )
+  const compactAt = reverseCss.indexOf('@container wordbody (max-width: 1000px)')
+  const compactBlock = compactAt < 0 ? '' : reverseCss.slice(compactAt, reverseCss.indexOf('\n}', compactAt) + 2)
+  check(
+    '反推：≤1000px 两栏收紧参数控件并允许自填输入换行（768 标签与控件同行，1000 以下输入保底 160）',
+    /\.band \.cl\s*\{[^}]*width:\s*40px/.test(compactBlock)
+      && /\.band \.segBtn\s*\{[^}]*padding-left:\s*9px/.test(compactBlock)
+      && /\.textRow\s*\{[^}]*flex-wrap:\s*wrap/.test(compactBlock)
+      && /\.textInput\s*\{[^}]*flex:\s*1 1 160px/.test(compactBlock)
+      && /\.textRow \.warnText\s*\{[^}]*flex:\s*1 1 100%/.test(compactBlock),
+    compactBlock.slice(0, 300),
+  )
+  const studioSrc = readFileSync(path.join(root, 'src', 'client', 'StudioPanel.tsx'), 'utf8')
+  check(
+    '反推：紧凑高度由 StudioPanel 实测根高驱动（≤940px），不按视口媒体查询',
+    /const COMPACT_ROOT_HEIGHT = 940/.test(studioSrc)
+      && /const compact = height <= COMPACT_ROOT_HEIGHT/.test(studioSrc)
+      && /element\.dataset\.studioCompact = compactAttr/.test(studioSrc)
+      && !/@media\s*\(max-height/.test(reverseCss)
+      && /\[data-studio-compact="true"\] \.left\s*\{[^}]*gap:\s*5px/.test(reverseCss)
+      && /\[data-studio-compact="true"\] \.footNote\s*\{[^}]*display:\s*none/.test(reverseCss)
+      && /\[data-studio-compact="true"\] \.textInput\s*\{[^}]*height:\s*30px/.test(reverseCss),
+    reverseCss.slice(reverseCss.indexOf('[data-studio-compact="true"]'), reverseCss.indexOf('[data-studio-compact="true"]') + 500),
+  )
   // M2/M3：外壳样式表里不许残留「误加给标题的截断」与「诊断小字的死代码」。
   const studioCssLocal = readFileSync(path.join(root, 'src', 'client', 'studio.module.css'), 'utf8')
   check('标题与模式按钮没有被误加截断样式（M2）', !/max-width:\s*46vw/.test(studioCssLocal))

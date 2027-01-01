@@ -1,9 +1,9 @@
 /**
  * 反推工作区（图 → 词）。
  *
- * 版式取自已确认的细化原型：左栏素材 + 触发，右栏「参数带 + 提示词产物」。
- * 参数带放在**右栏顶部横排**（不是左栏折叠块）—— 这是老板 2026-11-03 明确要求
- * 改掉的布局，不能退回旧形态。
+ * v0.7.1 版式（老板 2027-01-01 拍板）：左栏自上而下「参考图 → 反推参数（整卡）
+ * → 反推 / 用这段去生图」，右栏只放提示词白卡并占满整栏高度。
+ * 参数带不再放右栏顶部；参考图区固定 226px，左栏自身不滚动。
  *
  * 与旧反推插件的差别：
  *   · 结果不再「送往生图」跨插件跑，而是点一下直接切到本面板的「词 → 图」模式；
@@ -709,50 +709,7 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
           }}
         />
 
-        <div className={styles.leftFoot}>
-          {/*
-            「反推 + 用这段去生图」并排（老板 2026-11-16 截图 ①）。
-            原来「用这段去生图」钉在右栏最底部的动作条上，提示词一长就得滚到底才点得到；
-            现在紧跟反推按钮 —— 与生图面板「生成 + 清空」同一套排法：主按钮 flex:1 占剩余，
-            次级按钮自动宽、两者等高 40px。
-          */}
-          <div className={styles.actRow} data-act="reverse-row">
-            {run.kind === 'running' ? (
-              <button type="button" className={styles.reverseBtn} onClick={cancel}>
-                <span className={styles.spin} aria-hidden="true" />
-                反推中 {elapsed}s · 点此取消
-              </button>
-            ) : (
-              <button type="button" className={styles.reverseBtn} disabled={!canReverse} onClick={() => void reverse()}>
-                <SparkIcon size={15} />
-                {run.kind === 'done' ? '重新反推' : '反推'}
-              </button>
-            )}
-            <button
-              type="button"
-              className={styles.goBtn}
-              disabled={currentText === ''}
-              title={currentText === '' ? '先反推出一段提示词，再送去生图' : '把这段提示词带进「词 → 图」'}
-              onClick={() => { if (currentText !== '') onUsePrompt(currentText, run.kind === 'done' ? run.referenceSlots : []) }}
-            >
-              用这段去生图
-              <ArrowRightIcon size={15} />
-            </button>
-          </div>
-          <div className={styles.footNote}>
-            {run.kind === 'done' ? `上次 ${(run.elapsedMs / 1000).toFixed(1)}s · 失败不计费` : '六段结构 · 失败不计费'}
-          </div>
-          {notice !== undefined && (
-            <div className={`${styles.notice} ${notice.kind === 'ok' ? styles.noticeOk : styles.noticeErr}`} title={notice.text}>
-              {notice.text}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* ------------------------------ 右：产物 ------------------------------ */}
-      <div className={styles.right}>
-        {/* 参数带（2026-12-31 B 方案）：白卡；标题 + 右侧纯文本状态（模型 / 技能 / 已改计数）；
+        {/* 参数带（v0.7.1 参数区左移）：白卡，紧接参考图下方；标题 + 右侧纯文本状态（模型 / 技能 / 已改计数）；
             人物：主体 → 组头 → 四部位 → NSFW → 参考图提示；非人物：主体 → 修改要求 */}
         <div className={styles.band} data-act="reverse-params">
           <div className={styles.bandTop}>
@@ -953,6 +910,49 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
           )}
         </div>
 
+        <div className={styles.leftFoot}>
+          {/*
+            「反推 + 用这段去生图」并排（老板 2026-11-16 截图 ①）。
+            原来「用这段去生图」钉在右栏最底部的动作条上，提示词一长就得滚到底才点得到；
+            现在紧跟反推按钮 —— 与生图面板「生成 + 清空」同一套排法：主按钮 flex:1 占剩余，
+            次级按钮自动宽、两者等高 40px。
+          */}
+          <div className={styles.actRow} data-act="reverse-row">
+            {run.kind === 'running' ? (
+              <button type="button" className={styles.reverseBtn} onClick={cancel}>
+                <span className={styles.spin} aria-hidden="true" />
+                反推中 {elapsed}s · 点此取消
+              </button>
+            ) : (
+              <button type="button" className={styles.reverseBtn} disabled={!canReverse} onClick={() => void reverse()}>
+                <SparkIcon size={15} />
+                {run.kind === 'done' ? '重新反推' : '反推'}
+              </button>
+            )}
+            <button
+              type="button"
+              className={styles.goBtn}
+              disabled={currentText === ''}
+              title={currentText === '' ? '先反推出一段提示词，再送去生图' : '把这段提示词带进「词 → 图」'}
+              onClick={() => { if (currentText !== '') onUsePrompt(currentText, run.kind === 'done' ? run.referenceSlots : []) }}
+            >
+              用这段去生图
+              <ArrowRightIcon size={15} />
+            </button>
+          </div>
+          <div className={styles.footNote}>
+            {run.kind === 'done' ? `上次 ${(run.elapsedMs / 1000).toFixed(1)}s · 失败不计费` : '六段结构 · 失败不计费'}
+          </div>
+          {notice !== undefined && (
+            <div className={`${styles.notice} ${notice.kind === 'ok' ? styles.noticeOk : styles.noticeErr}`} title={notice.text}>
+              {notice.text}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* ------------------------------ 右：产物 ------------------------------ */}
+      <div className={styles.right}>
         {/* 提示词白卡：头部（标题 + 写法 + 参数已改提醒 + 重反推）→ 六段导航 → 正文/空态 → 卡脚动作条 */}
         <div className={styles.promptPanel}>
           <div className={styles.promptHead}>
@@ -1054,7 +1054,7 @@ export function ReversePane({ onUsePrompt }: ReversePaneProps): React.JSX.Elemen
             ) : (
               <div className={`${styles.stateBox} ${styles.emptyBox}`}>
                 <div className={styles.emptyTitle}>还没有提示词</div>
-                <div className={styles.emptySub}>左边放一张图，点「反推」；参数在右上方，改完直接生效</div>
+                <div className={styles.emptySub}>左边放一张图，点「反推」；参数在图片下方，改完直接生效</div>
                 <ol className={styles.tplList} aria-label="六段结构模板">
                   {PROMPT_STRUCTURE.map((item, index) => (
                     <li key={item.name} className={styles.tplItem}>
